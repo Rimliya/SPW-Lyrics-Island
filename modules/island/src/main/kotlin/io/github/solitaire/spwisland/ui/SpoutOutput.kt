@@ -174,6 +174,10 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
         if (wanted != configuration) {
             configuration = wanted; failed = false; nextFrame = 0; lastFrame = 0
             sender.configure(wanted)
+            if (wanted == null) {
+                presentation?.close()
+                presentation = null
+            }
             // The native painter is retried for every configuration; a failure falls back to the raster path.
             compatibility = System.getProperty("spw.spout.renderer") == "software"
             painter.reset()

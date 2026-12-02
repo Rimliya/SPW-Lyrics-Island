@@ -28,6 +28,7 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
     private var worker: Thread? = null
     private data class Frame(val payload: SpoutFramePayload, val generation: Long)
     private val available = ArrayDeque<IntArray>()
+    private var allocatedPixelBuffers = 0
     private var pending: Frame? = null
     @Volatile var sentFrames = 0L; private set
     @Volatile var droppedFrames = 0L; private set
@@ -41,9 +42,9 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
     fun configure(settings: SpoutSettings?) = synchronized(lock) {
         if (closed || desired == settings) return@synchronized
         desired = settings; generation++; pending = null; available.clear()
+        allocatedPixelBuffers = 0
         nativeFramesFailed = false
         if (settings != null) {
-            repeat(3) { available.add(IntArray(settings.width * settings.height)) }
             if (worker == null) worker = Thread(::run, "SPW Spout sender").apply { isDaemon = true; start() }
         }
         lock.notifyAll()
@@ -56,8 +57,11 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
             if (!ready || desired!!.width * desired!!.height != pixels.size) return
             // Reclaim a queued (never in-flight) frame before copying. The sender never waits for the EDT.
             pending?.let { recycle(it); droppedFrames++ }
-            if (available.isEmpty()) { droppedFrames++; return }
-            Frame(SpoutFramePayload.Pixels(available.removeFirst()), generation)
+            val buffer = available.removeFirstOrNull() ?: run {
+                if (allocatedPixelBuffers >= 3) { droppedFrames++; return }
+                IntArray(pixels.size).also { allocatedPixelBuffers++ }
+            }
+            Frame(SpoutFramePayload.Pixels(buffer), generation)
         }
         pixels.copyInto((frame.payload as SpoutFramePayload.Pixels).data)
         synchronized(lock) {

@@ -13,6 +13,7 @@ import io.github.solitaire.spwlyrics.domain.TrackQuery
 import io.github.solitaire.spwlyrics.codec.TtmlVocalParts
 import io.github.solitaire.spwlyrics.codec.LyricsMetadataReader
 import io.github.solitaire.spwlyrics.storage.LyricsDelaySettings
+import io.github.solitaire.spwlyrics.provider.ProviderCancellation
 import java.awt.EventQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -33,14 +34,16 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private var previewGeneration = 0
     private var automaticGeneration = 0
     private var automatic: Future<*>? = null
+    private var searchTask: Future<*>? = null
+    private var previewTask: Future<*>? = null
+    private var previewConnections: ProviderCancellation? = null
 
     fun searchMetadata(query: TrackQuery) {
         if (closed || state.mutating) return
         automatic?.cancel(true)
         automaticGeneration++
         trackGeneration++
-        searchGeneration++
-        previewGeneration++
+        cancelSearchAndPreview()
         state = ManualSearchState(query = query, source = state.source, sort = state.sort, metadataOnly = true, readingTrack = false,
             keywords = listOf(query.title, query.artists.joinToString(" ")).filter(String::isNotBlank).joinToString(" "),
             status = "正在为编辑中的歌曲匹配在线信息与封面…")
@@ -52,8 +55,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         automatic?.cancel(true)
         automaticGeneration++
         val generation = ++trackGeneration
-        searchGeneration++
-        previewGeneration++
+        cancelSearchAndPreview()
         state = ManualSearchState(source = state.source, sort = state.sort)
         submit({ trackGeneration == generation }, {
             operations.currentQuery()?.let { Triple(it, operations.delay(it), operations.applied(it)) }
@@ -86,9 +88,25 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             .onFailure(::reportFailure)
     }
 
-    private fun invalidateSearch() {
-        searchGeneration++
+    private fun cancelPreview() {
         previewGeneration++
+        if (previewTask?.cancel(true) == true) {
+            // A blocking HTTP read may need its socket closed. Keep disconnect off the EDT.
+            previewConnections?.let { Thread.startVirtualThread(it::cancel) }
+        }
+        previewTask = null
+        previewConnections = null
+    }
+
+    private fun cancelSearchAndPreview() {
+        searchGeneration++
+        searchTask?.cancel(true)
+        searchTask = null
+        cancelPreview()
+    }
+
+    private fun invalidateSearch() {
+        cancelSearchAndPreview()
         state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
             searching = false, previewing = false, searched = false, sourceStatuses = ProviderSearchStatus.unchecked(),
             status = "搜索条件已更改，请点击搜索。", error = false)
@@ -108,10 +126,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         val keywords = state.keywords.trim()
         if (keywords.isEmpty()) { status("请输入搜索关键词。", true); return }
         val source = state.source
-        val generation = ++searchGeneration
+        cancelSearchAndPreview()
+        val generation = searchGeneration
         var searchRunning = false
         var refreshPending = false
-        previewGeneration++
         state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
             sourceStatuses = ProviderSearchStatus.unchecked(),
             searching = true, previewing = false, searched = false, status = "正在搜索…", error = false)
@@ -119,7 +137,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         lateinit var reportStatus: (ProviderSearchStatus) -> Unit
         fun loadResults() {
             searchRunning = true
-            submit({ searchGeneration == generation }, {
+            searchTask = submit({ searchGeneration == generation }, {
                 operations.search(query, keywords, source, reportStatus)
             }, { rows ->
                 searchRunning = false
@@ -165,11 +183,13 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     fun select(row: CandidateScore) {
         if (closed || state.mutating || (!state.isAutomatic(row) && !state.isApplied(row) && state.candidates.none { sameCandidate(it.candidate, row.candidate) }) ||
             state.selected?.candidate?.let { sameCandidate(it, row.candidate) } == true && (state.previewing || state.document != null)) return
-        val generation = ++previewGeneration
+        cancelPreview()
+        val generation = previewGeneration
+        val connections = ProviderCancellation().also { previewConnections = it }
         val automaticDocument = state.automaticDocument.takeIf { state.isAutomatic(row) }
         state = state.copy(selected = row, document = null, lyricsMetadata = emptyMap(), previewing = true)
-        submit({ previewGeneration == generation }, {
-            (automaticDocument ?: operations.preview(row.candidate)?.document)
+        previewTask = submit({ previewGeneration == generation }, {
+            connections.run { automaticDocument ?: operations.preview(row.candidate)?.document }
                 ?.let { Triple(it, TtmlVocalParts.mainAgent(it), LyricsMetadataReader.read(it)) }
         }, { resolved ->
             val inspected = row.copy(candidate = row.candidate.copy(qualityHint = resolved?.first?.quality))
@@ -267,5 +287,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     }
 
     // A submitted apply/save may finish after the user closes the view, as before.
-    override fun close() { closed = true; automatic?.cancel(true); workers.shutdown() }
+    override fun close() {
+        closed = true
+        cancelSearchAndPreview()
+        automatic?.cancel(true)
+        workers.shutdown()
+    }
 }
