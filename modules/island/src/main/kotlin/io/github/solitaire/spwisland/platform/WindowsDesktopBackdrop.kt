@@ -2,11 +2,13 @@
 package io.github.solitaire.spwisland.platform
 
 import io.github.solitaire.spwisland.diagnostics.IslandLog
+import io.github.solitaire.spwisland.core.PerformanceProfile
 
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.WString
+import com.sun.jna.ptr.PointerByReference
 import io.github.solitaire.spwisland.core.GlassStatus
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Image
@@ -18,6 +20,7 @@ import javax.swing.SwingUtilities
 /** Small SDR desktop crops only. WinRT, D3D11 and capture exclusion live on the DLL's worker. */
 internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
                                       private val gpu: WindowsGpuTextureImport?,
+                                      private val wakeRenderer: WindowsGpuTextureImport.BackdropWake? = null,
                                       private val dispatch: (() -> Unit) -> Unit = { SwingUtilities.invokeLater(it) },
                                       private val redraw: () -> Unit) : AutoCloseable {
     data class Pixels(val serial: Long, val data: Data?, val texture: Image?, val x: Int, val y: Int,
@@ -29,10 +32,10 @@ internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
         fun GlassCreationError(): Int
         fun GlassCreateGpuWithPreference(adapter: WString, priority: Int): Pointer?
         fun GlassUseCpu(capture: Pointer)
-        fun GlassAcquireGpu(capture: Pointer, metadata: LongArray): Pointer?
         fun GlassReleaseGpu(lease: Pointer)
         fun GlassRequest(capture: Pointer, owner: Pointer, input: Pointer?, x: Int, y: Int, width: Int, height: Int)
-        fun GlassRead(capture: Pointer, previous: Long, pixels: Pointer?, capacity: Int, metadata: LongArray): Int
+        fun GlassSample(capture: Pointer, previous: Long, pixels: Pointer?, capacity: Int,
+                        metadata: LongArray, gpuLease: PointerByReference): Int
         fun GlassWait(capture: Pointer, timeout: Int): Int
         fun GlassError(capture: Pointer, message: ByteArray, capacity: Int)
         fun GlassGpuError(capture: Pointer, message: ByteArray, capacity: Int)
@@ -47,13 +50,17 @@ internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
     private var image: Pixels? = null
     private var listener: Thread? = null
     private val redrawPending = AtomicBoolean(false)
-    private val metadata = LongArray(10)
+    // Native metadata includes the display bounds belonging to this exact published crop.
+    private val metadata = LongArray(17)
+    private val gpuLease = PointerByReference()
     private var rateStarted = System.nanoTime()
     private var receivedFrames = 0
     private var updateRate = 0
     private var unavailable = false
     private var gpuFallback: String? = null
     private var nativeGpuReasonRead = false
+    @Volatile private var directWakeAvailable = wakeRenderer != null
+    private var nextHandoffReport = 0L
     var status = GlassStatus("等待桌面图像")
         private set
 
@@ -81,45 +88,40 @@ internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
     }
 
     fun sample(islandX: Int, islandY: Int, scaleX: Float, scaleY: Float): Sample? {
+        wakeRenderer?.sampleStarted()
         val native = api ?: return null
         val current = capture ?: return null
         if (unavailable) return null
+        val previousSerial = image?.serial
         return try {
-            // GPU frames borrow an immutable native resource; the fallback writes into Skia Data.
-            var result = native.GlassRead(current, image?.serial ?: 0L, null, 0, metadata)
-            if (result == 4) {
-                if (gpuFallback != null) return null
-                val lease = native.GlassAcquireGpu(current, metadata) ?: return null
-                try {
-                    val next = checkNotNull(gpu).image(metadata[8], metadata[3].toInt(), metadata[4].toInt())
-                    if (next != null) {
-                        val previous = image
-                        image = Pixels(metadata[0], null, next, metadata[1].toInt(), metadata[2].toInt(),
-                            metadata[3].toInt(), metadata[4].toInt())
-                        dispose(previous); receivedFrames++
-                    }
-                } catch (error: Throwable) {
-                    IslandLog.failure("WindowsDesktopBackdrop", "caught.error", error);
-                    gpuFallback = error.message ?: error.javaClass.simpleName
-                    native.GlassUseCpu(current)
-                    return null
-                } finally { native.GlassReleaseGpu(lease) }
-            }
+            // A single native lock pairs the newest GPU texture with its crop and timestamps.
+            var result = native.GlassSample(current, previousSerial ?: 0L, null, 0, metadata, gpuLease)
             for (attempt in 0 until 2) {
                 if (result != 2) break
                 val size = Math.multiplyExact(Math.multiplyExact(metadata[3].toInt(), metadata[4].toInt()), 4)
                 check(size in 1..64_000_000) { "桌面裁片尺寸无效" }
                 val next = Data.makeUninitialized(size)
                 try {
-                    result = native.GlassRead(current, image?.serial ?: 0L, Pointer(next.writableData()), size, metadata)
+                    result = native.GlassSample(current, previousSerial ?: 0L, Pointer(next.writableData()),
+                        size, metadata, gpuLease)
                     if (result == 1) {
-                        val previous = image
-                        image = Pixels(metadata[0], next, null, metadata[1].toInt(), metadata[2].toInt(),
-                            metadata[3].toInt(), metadata[4].toInt())
-                        dispose(previous)
-                        receivedFrames++
+                        replaceImage(next, null)
                     }
                 } finally { if (image?.data !== next) next.close() }
+            }
+            if (result == 4) {
+                val lease = checkNotNull(gpuLease.value)
+                try {
+                    if (gpuFallback != null) return null
+                    checkNotNull(gpu).image(metadata[8], metadata[3].toInt(), metadata[4].toInt())?.let {
+                        replaceImage(null, it)
+                    }
+                } catch (error: Throwable) {
+                    IslandLog.failure("WindowsDesktopBackdrop", "caught.error", error)
+                    gpuFallback = error.message ?: error.javaClass.simpleName
+                    native.GlassUseCpu(current)
+                    return null
+                } finally { native.GlassReleaseGpu(lease) }
             }
             if (result < 0) {
                 val message = ByteArray(1024)
@@ -151,6 +153,26 @@ internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
             IslandLog.failure("WindowsDesktopBackdrop", "caught.error", error); fail(error); null }
     }
 
+    private fun replaceImage(data: Data?, texture: Image?) {
+        val previous = image
+        image = Pixels(metadata[0], data, texture, metadata[1].toInt(), metadata[2].toInt(),
+            metadata[3].toInt(), metadata[4].toInt())
+        dispose(previous)
+        receivedFrames++
+        val now = System.nanoTime()
+        if (now >= nextHandoffReport) {
+            nextHandoffReport = now + 5_000_000_000L
+            val sampledAt = metadata[16]
+            IslandLog.event("capture", "frame.handoff", mapOf(
+                "transport" to if (texture != null) "gpu_shared" else "cpu",
+                "redrawWake" to if (directWakeAvailable) "skiko" else "edt",
+                "transportUs" to metadata[7],
+                "publishToSampleUs" to (sampledAt - metadata[15]) / 10,
+                "sourceToSampleUs" to metadata[14].takeIf { it in 1..sampledAt }?.let { (sampledAt - it) / 10 },
+            ))
+        }
+    }
+
     private fun dispose(pixels: Pixels?) {
         pixels?.data?.close()
         pixels?.texture?.let { checkNotNull(gpu).release(it) }
@@ -159,13 +181,22 @@ internal class WindowsDesktopBackdrop(private val report: (Throwable) -> Unit,
     private fun listen(native: Api, current: Pointer) {
         listener = Thread({
             try {
+                var diagnosticsDue = System.nanoTime()
                 while (capture === current) {
                     val result = native.GlassWait(current, 250)
-                    drainDiagnostics(native, current)
                     if (capture !== current) break
-                    if (result != 0 && redrawPending.compareAndSet(false, true)) dispatch {
-                        redrawPending.set(false)
-                        if (capture === current) redraw()
+                    if (result != 0) {
+                        val direct = result > 0 && directWakeAvailable && wakeRenderer?.request() == true
+                        if (result > 0 && !direct) directWakeAvailable = false
+                        if (!direct && redrawPending.compareAndSet(false, true)) dispatch {
+                            redrawPending.set(false)
+                            if (capture === current) redraw()
+                        }
+                    }
+                    val now = System.nanoTime()
+                    if (result < 0 || now >= diagnosticsDue) {
+                        drainDiagnostics(native, current)
+                        diagnosticsDue = now + PerformanceProfile.STANDARD.diagnosticSampleIntervalNs
                     }
                     if (result < 0) break
                 }
