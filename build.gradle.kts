@@ -136,6 +136,7 @@ tasks.processResources {
     dependsOn(mergePreferences)
     doFirst { check(isWindows) { "Build the Windows-only plugin on Windows with the native toolchains installed" } }
     from(mergedPreferenceConfig)
+    from("modules/lyrics/src/main/resources") { include("hyphen/en-us.json.gz", "licenses/hyphen-1.14.1.txt") }
     from("modules/island/native/shared-fonts/PingFang.ttc") { into("fonts") }
     from("modules/tag-workbench/src/main/resources/i18n") { into("i18n") }
     from("modules/tag-workbench/src/main/resources/native") { into("native") }

@@ -69,6 +69,13 @@ try {
     }
 
     $requiredEntries = @(
+        "classes/hyphen/en-us.json.gz",
+        "classes/licenses/hyphen-1.14.1.txt",
+        "classes/io/github/solitaire/spwlyrics/integration/SpwLyricsReloadClock.class",
+        "licenses/AndroidLiquidGlass-LICENSE.txt",
+        "licenses/SPW-Workshop-Example-LICENSE.txt",
+        "licenses/kotlinx-serialization-NOTICE.txt",
+        "licenses/skia/ICU-LICENSE.txt",
         "classes/fonts/PingFang.ttc",
         "classes/native/spw-spectrum.exe",
         "classes/native/spw-island-tray.exe",

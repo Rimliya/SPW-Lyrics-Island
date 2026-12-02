@@ -4,7 +4,7 @@
 
 Windows 发送器静态链接 leadedge/Spout2 `2.007.017` 的 DirectX 11 必需源码。
 作者 Lynn Jarvis 及各源文件列出的贡献者，采用 BSD-2-Clause；原文见
-`licenses/Spout2-BSD-2-Clause.txt`，来源见 `native/spout/vendor/README.md`。
+`licenses/Spout2-BSD-2-Clause.txt`，源码位置为 `modules/island/native/spout/vendor/`。
 本项目原生桥采用 GPL-3.0-only。
 
 ## 灵动词岛
@@ -35,30 +35,30 @@ Copyright (C) 2026 salt-workshop contributors，采用 **GPL-3.0-only**。本项
 为适配 Combined 发行版，移除了独立插件 ID、侧栏、悬浮按钮、AppNavigation
 替换和独立 Extension 注册；保留标签读写、封面 / 艺术家图、歌词、频谱、打轴、
 批量匹配与 ReplayGain 能力，由 Combined 统一初始化、转发播放状态并注册页面。
-原项目的完整 GPL 许可与第三方声明随包保存在 `licenses/tag-workbench/`。
+原项目的完整 GPL 许可与第三方声明随包保存在 `classes/licenses/tag-workbench/`。
 
 其中的 [libebur128](https://github.com/jiixyj/libebur128) 1.2.6 由 Jan Kokemüller
 以 MIT 许可发布，用于 ReplayGain / EBU R128 响度测量。其许可原文随包保存为
-`licenses/tag-workbench/libebur128-COPYING.txt`，对应源码位于
+`classes/licenses/tag-workbench/libebur128-COPYING.txt`，对应源码位于
 `modules/tag-workbench/native/`。
 
 ## 依赖与构建工具
 
-[AndroidLiquidGlass / Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)，Copyright 2025 Kyant，采用 [Apache-2.0](licenses/Apache-2.0.txt)。参考提交 `65ab177e90e5c1d8c62e70cf7755841982da65f6`；2026-10-15 将 `internal/Shaders.kt` 的 Lens、七采样色散与 Default Highlight 移植到 `IslandGlassShaders.kt`，并在 Skia 中复现 `ColorFilter.kt`、`HighlightModifier.kt` 的 Vibrancy、滤镜顺序及独立 PLUS 高光合成。使用真实 Windows 桌面裁片；轮廓距离与法线适配原有动态 Path，限制色散并减弱背光侧，未引入 Compose 组件。原始声明与改动见 [NOTICE](NOTICE)。
+[AndroidLiquidGlass / Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)，Copyright 2025 Kyant，采用 [Apache-2.0（原文）](licenses/AndroidLiquidGlass-LICENSE.txt)。参考提交 `65ab177e90e5c1d8c62e70cf7755841982da65f6`；2026-10-15 将 `internal/Shaders.kt` 的 Lens、七采样色散与 Default Highlight 移植到 `IslandGlassShaders.kt`，并在 Skia 中复现 `ColorFilter.kt`、`HighlightModifier.kt` 的 Vibrancy、滤镜顺序及独立 PLUS 高光合成。使用真实 Windows 桌面裁片；轮廓距离与法线适配原有动态 Path，限制色散并减弱背光侧，未引入 Compose 组件。原始声明与改动见 [NOTICE](NOTICE)。
 
 | 项目 | 使用范围 | 许可与保留材料 |
 | --- | --- | --- |
 | [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api)，Moriafly | 编译使用 0.1.0-dev23；由 SPW 提供，不装入插件 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt)，署名见 [NOTICE](NOTICE) |
-| [SPW API example](https://github.com/Moriafly/spw-workshop-api/tree/0.1.0-dev20/example) | 改编 Gradle 插件 ZIP 布局与清单配置 | Apache-2.0；改动见 NOTICE |
-| [JNA / JNA Platform](https://github.com/java-native-access/jna/tree/5.17.0)，JNA contributors | 随包提供 5.17.0；鼠标穿透、全屏判断与原生输入区域 | JNA 双许可中选择 Apache-2.0；保留 [JNA LICENSE](licenses/JNA-LICENSE.txt)、[第三方声明](licenses/JNA-THIRD-PARTY.txt)、[libffi 许可](licenses/JNA-libffi-LICENSE.txt) 与 JAR 内原始许可 |
+| [SPW API example](https://github.com/Moriafly/spw-workshop-api/tree/0.1.0-dev20/example) | 改编 Gradle 插件 ZIP 布局与清单配置 | [Apache-2.0（原文）](licenses/SPW-Workshop-Example-LICENSE.txt)，改动见 NOTICE |
+| [JNA / JNA Platform](https://github.com/java-native-access/jna/tree/5.18.1)，JNA contributors | 随包提供 5.18.1；鼠标穿透、全屏判断与原生输入区域 | JNA 双许可中选择 Apache-2.0；保留 [JNA LICENSE](licenses/JNA-LICENSE.txt)、[第三方声明](licenses/JNA-THIRD-PARTY.txt)、[libffi 许可](licenses/JNA-libffi-LICENSE.txt) 与 JAR 内原始许可 |
 | [Gson](https://github.com/google/gson/tree/gson-parent-2.11.0)，Google | 随包提供 2.11.0；配置 JSON 的读取与序列化 | Apache-2.0；保留 JAR 内声明及 [完整文本](licenses/Apache-2.0.txt) |
-| [Jaudiotagger](https://www.jthink.net/jaudiotagger/)，Paul Taylor 与 contributors | 随包提供未修改的 3.0.1，仅读取本地音频时长与内嵌封面；独立 JAR 可替换 | LGPL-2.1-or-later；附带 [许可全文](licenses/LGPL-2.1.txt) 与 `source/jaudiotagger-3.0.1-sources.jar` |
+| [Jaudiotagger](https://www.jthink.net/jaudiotagger/)，Paul Taylor 与 contributors | 随包提供未修改的 3.0.1，用于音频标签读写、时长与内嵌封面；独立 JAR 可替换 | LGPL-2.1-or-later；附带 [许可全文](licenses/LGPL-2.1.txt) 。对应版本的[源码 JAR](https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar)可单独下载 |
 | [MiSans](https://hyperos.mi.com/font)，Xiaomi | 不单独分发 MiSans 字体；内置苹方风格字体使用 MiSans VF 作为底包字形来源 | MiSans 字体许可；[许可文件](licenses/MiSans-License.pdf) |
 | 内置苹方风格字体，fork 维护者提供 | Windows 默认歌词字体；字体文件由用户提供并随包分发 | 来源与使用说明见 [PingFang-NOTICE.txt](licenses/PingFang-NOTICE.txt) |
-| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)，JetBrains / Android Open Source Project | Windows 字体窗口使用 Compose Desktop 1.12.1；随 Windows 包提供运行库 | Apache-2.0；保留 JAR 内声明与 [完整文本](licenses/Apache-2.0.txt) |
-| [Skiko](https://github.com/JetBrains/skiko/tree/v0.150.1)，JetBrains | Windows 词岛与字体窗口使用 0.150.1；随包只提供 Windows x64 原生库 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) 与 [Skiko NOTICE](licenses/Skiko-NOTICE.txt) |
+| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)，JetBrains / Android Open Source Project | 编译使用 Compose Desktop 1.12.2，运行时由宿主提供 | Apache-2.0；保留 JAR 内声明与 [完整文本](licenses/Apache-2.0.txt) |
+| [Skiko](https://github.com/JetBrains/skiko/tree/v0.150.2)，JetBrains | Windows 词岛与字体窗口使用 0.150.2；随包提供 skiko-awt、Windows x64 runtime JAR 及原生绘制资源 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) 与 [Skiko NOTICE](licenses/Skiko-NOTICE.txt) |
 | [Skia](https://skia.org/)，Google 与 contributors | Skiko 原生库中的绘制引擎 | BSD-3-Clause；附带 [许可全文](licenses/Skia-LICENSE.txt) |
-| [Kotlin / kotlinx.coroutines](https://github.com/JetBrains/kotlin)，JetBrains | 编译工具、标准库与绘制调度运行库；随包提供 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) |
+| [Kotlin / kotlinx.coroutines](https://github.com/JetBrains/kotlin)，JetBrains | 编译工具、宿主标准库与宿主协程运行库 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) |
 | [PF4J](https://github.com/pf4j/pf4j)，Decebal Suiu | 编译使用 3.12.0，由宿主提供 | Apache-2.0 |
 | [BASS](https://www.un4seen.com/)，Un4seen Developments | Salt Player 宿主初始化并提供；插件只通过 JNA 调用，不随包分发 BASS | 由宿主及其 BASS 许可覆盖 |
 | [Gradle](https://github.com/gradle/gradle)，Gradle contributors | Wrapper 来自 SPW API 0.1.0-dev20，构建使用 9.8.0 | Apache-2.0；Wrapper 自带声明保留，发行包不内嵌 Gradle 发行版 |
@@ -72,9 +72,26 @@ Copyright (C) 2026 salt-workshop contributors，采用 **GPL-3.0-only**。本项
 ## SPW Lyrics Island 合并发行版补充
 
 - `modules/lyrics`（SPW Lyrics）：Copyright (C) 2026 GaBoron，MIT License，全文见 `licenses/SPW-Lyrics-MIT.txt`。
-- [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)：Apache-2.0，用于 JSON 与歌词数据序列化。
-- [OpenCC4J](https://github.com/houbb/opencc4j)：Apache-2.0，用于繁简 / 字形匹配。
-- `modules/tag-workbench`（SPW Tag Workbench）：Copyright (C) 2026 salt-workshop contributors，GPL-3.0-only，嵌入后的完整声明见 `licenses/tag-workbench/`。
+- [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)：1.9.0 的 core-jvm 与 json-jvm 随包分发，采用 Apache-2.0，用于 JSON 与歌词数据序列化。[原始 NOTICE](licenses/kotlinx-serialization-NOTICE.txt)
+- [OpenCC4J](https://github.com/houbb/opencc4j)：1.14.0、Heaven 0.13.0、NLP Common 0.0.5 随包提供繁简与字形匹配，采用 Apache-2.0。OpenCC4J 的词典含 OpenCC 数据。
+- `modules/tag-workbench`（SPW Tag Workbench）：Copyright (C) 2026 salt-workshop contributors，GPL-3.0-only，嵌入后的完整声明见 `classes/licenses/tag-workbench/`。
 - 合并层 `modules/combined` 只协调各内部模块的启动、停止、页面和播放回调，不改变上游模块的许可。
 
-完整源码随每个 `.spmod` 的 `source/` 目录提供，并在对应 GitHub Release 中附带源码压缩包。
+对应源码 ZIP 与同一构建的 `.spmod` 一起分发。
+
+## Windows x64 包中的其他依赖与数据
+
+下列 JVM 依赖位于 `lib/`，保留 JAR 内原始声明，公共许可见 [Apache-2.0](licenses/Apache-2.0.txt)。
+
+| 项目 | 随包组件及版本 |
+| --- | --- |
+| Salt UI | ui2-desktop、core-desktop、salt-adaptive-window-desktop 3.0.0-beta03 |
+| Haze | haze、haze-blur、haze-materials、haze-utils 的 JVM 版本 2.0.1 |
+| AndroidX | Graphics Shapes Desktop 1.0.1、Collection JVM 1.6.0、Annotation JVM 1.9.1 |
+| 桌面 API 与注解 | JBR API 1.5.0、JSpecify 1.0.0、API Guardian 1.0.0、Error Prone Annotations 2.27.0 |
+
+Skiko 的 Windows 原生绘制库及 ICU 数据使用的第三方许可集中在 [licenses/skia/](licenses/skia/)，涵盖 ICU、HarfBuzz、FreeType、D3D12 Memory Allocator、Wuffs、libpng、libjpeg-turbo、libwebp、zlib 和 Expat。
+
+`QqDesLike.kt` 将 Lyricify Lyrics Helper 的 QRC 解密例程改写为 Kotlin，Copyright 2023 XY Wang, WXRIW，采用 Apache-2.0。[对应源码](https://github.com/WXRIW/Lyricify-Lyrics-Helper/blob/3f4eeff7baf1b744c506a2456996b4a0e0307849/Lyricify.Lyrics.Helper/Decrypter/Qrc/DESHelper.cs)
+
+英文打轴使用 hyphen 1.14.1 的美式英语断词模式，Copyright 2026 Yevhen Tiurin，采用 ISC 许可。安装包中的数据为 `classes/hyphen/en-us.json.gz`，许可原文为 `classes/licenses/hyphen-1.14.1.txt`。[上游数据](https://www.npmjs.com/package/hyphen/v/1.14.1)

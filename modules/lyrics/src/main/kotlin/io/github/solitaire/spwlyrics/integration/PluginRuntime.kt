@@ -68,6 +68,8 @@ object PluginRuntime {
     @Volatile private var maintenanceExecutor: ScheduledExecutorService? = null
     @Volatile private var maintenanceTask: ScheduledFuture<*>? = null
 
+    private var lyricsReloadClock: AutoCloseable? = null
+
     private val externalPlayback = ExternalPlaybackClient()
     @Volatile private var externalTrack: ExternalPlayback? = null
     private var externalSourceRevision = -1L
@@ -156,6 +158,7 @@ object PluginRuntime {
             similarityLevel = { settings?.similarityLevel() ?: LyricsSimilarity.Level.STANDARD },
         )
         coordinator = installedCoordinator
+        lyricsReloadClock = SpwLyricsReloadClock.install { coordinator === installedCoordinator }
         precache = LyricsPrecache(
             loadLibrary = libraryTracks::loadForPrecache,
             prepare = { query ->
@@ -356,6 +359,10 @@ object PluginRuntime {
 
     @Synchronized
     fun close() {
+        runCatching { lyricsReloadClock?.close() }.onFailure {
+            System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "清理歌词时钟 Hook 失败", it)
+        }
+        lyricsReloadClock = null
         externalTask?.cancel(false); externalTask = null
         externalTrack = null
         externalSourceRevision = -1L
