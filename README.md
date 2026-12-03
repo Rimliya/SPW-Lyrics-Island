@@ -1,11 +1,6 @@
 # SPW Lyrics Island
 
-将 **灵动词岛**、**SPW Lyrics** 与 **SPW Tag Workbench** 合并为一个 `.spmod`：顶部歌词入口统一打开标签工作台与歌词工具，词岛负责显示，SPW Lyrics 负责多来源歌词搜索与批量处理，Tag Workbench 负责标签、封面、艺术家图与 ReplayGain，打轴频谱复用宿主已初始化的 BASS。
-
-> 插件作者：`solitaire + 大肥鱼`。本项目是基于多个上游模块的合并发行版，Windows x64 专用，保留 OBS Spout2 透明输出。感谢原作者 GaBoron，以及 Tag Workbench 的 univers629 / salt-workshop contributors。
-> `1.10.0-BASS-GPU` 保留定制功能并选择性移植外部音源接口、虚拟曲目恢复、中文翻译筛选和搜索异常兼容修复。[`1.10.1-BASS-GPU`](docs/changelog-1.10.1.md) 包含[请求取消、自动缓存校验与画布回收](docs/optimization-124.md)，以及录屏工具条避让、玻璃弹窗输入恢复、缺字字体回退和 Apple Music 歌词获取修复。1.10.0 的来源见 [审阅记录](docs/upstream-review-20261110.md)。
-
-> 当前正式版 [`1.10.2-BASS-GPU`](docs/changelog-1.10.2.md) 修复暂停后重载歌词的时间同步，优化 Windows 玻璃背景捕获、Spout2 兼容缓冲和手动搜词预览。
+SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整合为一个 Salt Player for Windows 插件。你可以在桌面查看逐字歌词，在工作台搜索、校对歌词或用宿主 BASS 打轴，也可以把透明词岛单独输出到 OBS。
 
 <p align="center">
   <a href="https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest"><img src="https://img.shields.io/github/v/release/Rimliya/SPW-Lyrics-Island?label=Release" alt="Release"></a>
@@ -13,11 +8,27 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-## 一个安装包
+**当前正式版为 v1.10.2-BASS-GPU。** 运行环境为 Windows x64、Salt Player for Windows 1.19.0 或更高版本、Workshop API dev23 和 Java 25。
 
-Release 提供一个运行包：`spw-lyrics-island-<版本>.spmod`；完整源码 ZIP 作为独立 Release 附件提供，不再内嵌进运行时包。不要同时安装原来的词岛、歌词或标签工作台插件，否则可能重复注册播放扩展或页面入口。
+[下载正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU) · [安装与更新](docs/installation.md) · [完整更新日志](docs/changelog-1.10.2.md)
 
-安装要求：SPW 1.19.0 或更高版本、Workshop API dev23、Java 25。下载后直接导入 SPW 的创意工坊 / 插件管理，不要解压。
+## 安装
+
+1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
+2. 从正式版附件下载 `spw-lyrics-island-1.10.2-BASS-GPU.spmod`。另附的 `-source.zip` 供查阅源码。
+3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
+
+## 首次使用
+
+- **桌面歌词**　在「灵动词岛」设置页调整外观与显示行为。Windows 玻璃背景支持 GPU 渲染和兼容回退。
+- **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
+- **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
+
+## v1.10.2 更新
+
+暂停时重载歌词，歌词时钟会保持暂停。更改关键词或歌词来源时会取消旧搜索，连续切换候选时只保留当前预览。Windows 玻璃背景捕获到新帧时会唤醒渲染器。Spout2 软件兼容模式按需分配并复用像素缓冲，关闭输出时释放离屏资源。发行包也按实际组件补齐了第三方声明。
+
+上一版的缓存校验、画布回收、录屏工具条避让和字体回退等调整见 [v1.10.1 更新日志](docs/changelog-1.10.1.md) 与[优化记录](docs/optimization-124.md)。外部音源、虚拟曲目恢复等上游移植记录见 [v1.10.0 审阅记录](docs/upstream-review-20261110.md)。
 
 ## 功能
 
@@ -57,6 +68,8 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 | `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + selected through `5b20380` |
 | `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + selected through `891daeb` |
 | `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` selected |
+
+插件作者为 **solitaire + 大肥鱼**。感谢原作者 GaBoron 以及标签工作台的 univers629 / salt-workshop contributors。
 
 原始项目：[GaBoron/SPW-island](https://github.com/GaBoron/SPW-island)、[GaBoron/SPW-Lyrics](https://github.com/GaBoron/SPW-Lyrics)、[univers629/SPW-Tag-Workbench](https://github.com/univers629/SPW-Tag-Workbench)。
 
