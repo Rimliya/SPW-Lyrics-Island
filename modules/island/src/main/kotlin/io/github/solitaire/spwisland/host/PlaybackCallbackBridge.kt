@@ -4,11 +4,13 @@ package io.github.solitaire.spwisland.host
 import io.github.solitaire.spwisland.core.LyricLine
 import io.github.solitaire.spwisland.core.PlaybackStatus
 import io.github.solitaire.spwisland.core.Track
+import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
 
 /** Preserves host callbacks delivered before the plugin runtime is ready. */
 internal class PlaybackCallbackBridge {
     private var runtime: IslandRuntime? = null
     private var track: Track? = null
+    private var mediaItem: PlaybackExtensionPoint.MediaItem? = null
     private var status: PlaybackStatus? = null
     private var playing: Boolean? = null
     private var position: Long? = null
@@ -16,10 +18,10 @@ internal class PlaybackCallbackBridge {
     private var lyrics: List<LyricLine>? = null
 
     @Synchronized fun attach(target: IslandRuntime) {
-        track?.let(target::trackChanged)
-        status?.let(target.timeline::stateChanged)
-        position?.let(target.timeline::positionChanged)
-        playing?.let(target.timeline::playingChanged)
+        track?.let { target.trackChanged(it, mediaItem) }
+        status?.let(target::stateChanged)
+        position?.let(target::positionChanged)
+        playing?.let(target::playingChanged)
         lyrics?.let(target::lyricsChanged)
         line?.let(target::lineChanged)
         clearPending()
@@ -31,16 +33,17 @@ internal class PlaybackCallbackBridge {
         clearPending()
     }
 
-    @Synchronized fun trackChanged(value: Track) {
-        runtime?.let { it.trackChanged(value); return }
+    @Synchronized fun trackChanged(value: Track, item: PlaybackExtensionPoint.MediaItem? = null) {
+        runtime?.let { it.trackChanged(value, item); return }
         track = value
+        mediaItem = item
         line = null
         lyrics = null
         position = null
     }
 
     @Synchronized fun stateChanged(value: PlaybackStatus) {
-        runtime?.let { it.timeline.stateChanged(value); return }
+        runtime?.let { it.stateChanged(value); return }
         status = value
         if (value == PlaybackStatus.IDLE || value == PlaybackStatus.ENDED) {
             playing = false
@@ -48,23 +51,24 @@ internal class PlaybackCallbackBridge {
             lyrics = null
             if (value == PlaybackStatus.IDLE) {
                 track = null
+                mediaItem = null
                 position = 0
             }
         }
     }
 
     @Synchronized fun playingChanged(value: Boolean) {
-        runtime?.let { it.timeline.playingChanged(value); return }
+        runtime?.let { it.playingChanged(value); return }
         playing = value
     }
 
     @Synchronized fun positionChanged(value: Long) {
-        runtime?.let { it.timeline.positionChanged(value); return }
+        runtime?.let { it.positionChanged(value); return }
         position = value
     }
 
     @Synchronized fun seek(value: Long) {
-        runtime?.let { it.timeline.seek(value); return }
+        runtime?.let { it.seekChanged(value); return }
         position = value
         line = null
     }
@@ -82,6 +86,7 @@ internal class PlaybackCallbackBridge {
 
     private fun clearPending() {
         track = null
+        mediaItem = null
         status = null
         playing = null
         position = null

@@ -7,6 +7,7 @@ import io.github.solitaire.spwisland.diagnostics.DiagnosticExecutors
 import com.sun.jna.Platform
 import io.github.solitaire.spwisland.core.*
 import io.github.solitaire.spwisland.platform.WindowsOverlay
+import io.github.solitaire.spwisland.platform.WindowsSystemUi
 import io.github.solitaire.spwisland.platform.X11InputRegion
 import io.github.solitaire.spwisland.platform.LinuxGlobalPointer
 import java.awt.*
@@ -35,6 +36,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                    private val menuActions: IslandMenuActions? = null) : AutoCloseable {
     companion object {
         private const val HOVER_MARGIN = 18
+        private const val STARTUP_RECOVERY_WINDOW_NS = 30_000_000_000L
+        private const val PRESENTATION_RETRY_DELAY_NS = 1_500_000_000L
+        private const val MAX_PRESENTATION_RECOVERIES = 2
     }
     // A persistent overlay is a frame, not an AWT popup (SunAwtWindow).
     // Give it a distinct native role from tray menus and tooltips.
@@ -58,6 +62,15 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     // Independent OBS output: its own collapsed panel, unaffected by desktop visibility or hover state.
     private val spout = if (Platform.isWindows()) SpoutOutput(report) else null
     private val surface = IslandSurface(panel)
+    private val systemUi = if (Platform.isWindows()) {
+        IslandLog.attempt("IslandWindow", "system_ui.initialize_failed") {
+            WindowsSystemUi {
+                SwingUtilities.invokeLater {
+                    IslandLog.guard("IslandWindow", "system_ui.changed") { if (!closed) tick() }
+                }
+            }
+        }.onFailure(report).getOrNull()
+    } else null
     private val renderer = IslandGpuRenderer(window, surface, report)
     private val hoverVisibility = IslandHoverVisibility()
     private val expandedMotion = IslandExpandedMotion()
@@ -82,6 +95,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     private var fullscreen = false
     private var nextScreenCheck = 0L
     private var nextTopmostCheck = 0L
+    private var startupVisibleAt = 0L
+    private var nextPresentationRecovery = 0L
+    private var presentationRecoveries = 0
     private var fullscreenHidden = false
     private var topmostAvailable = true
     private var lastFrame = System.nanoTime()
@@ -95,8 +111,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     private var hoverActive = false
     private var frameFailed = false
 
-    private var canvasWidth = 0
-    private var canvasHeight = 0
+    private val canvasCapacity = IslandCanvasCapacity()
     private var buffersReleased = false
     private var dragTopLeft: Point? = null
     private var dragAnchor: IslandAnchor? = null
@@ -119,7 +134,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             override fun mousePressed(e: MouseEvent) {
                 IslandLog.guard("IslandWindow", "mousePressed.callback_failed") {
                     if (!Platform.isLinux() && e.isPopupTrigger) menu.popup(panel, e.x, e.y)
-                    if (SwingUtilities.isLeftMouseButton(e) && !settings.clickThrough && !settings.autoHideOnHover) {
+                    if (panel.hoverSettled && SwingUtilities.isLeftMouseButton(e) && !settings.clickThrough && !settings.autoHideOnHover) {
                         press = e.locationOnScreen
                         dragOrigin = Point(window.x + panel.x, window.y + panel.y)
                         dragAnchor = placementAnchor
@@ -130,7 +145,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             override fun mouseReleased(e: MouseEvent) {
                 IslandLog.guard("IslandWindow", "mouseReleased.callback_failed") {
                     if (!Platform.isLinux() && e.isPopupTrigger) menu.popup(panel, e.x, e.y)
-                    if (dragging) {
+                    if (dragging && panel.hoverSettled) {
                         val topLeft = dragTopLeft ?: Point(window.x + panel.x, window.y + panel.y)
                         val current = Rectangle(topLeft.x, topLeft.y, panel.width, panel.height)
                         val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
@@ -151,12 +166,13 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                 }
             }
             override fun mouseClicked(e: MouseEvent) {
-                IslandLog.guard("IslandWindow", "mouseClicked.callback_failed") { if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) actions.toggle() }
+                IslandLog.guard("IslandWindow", "mouseClicked.callback_failed") { if (panel.hoverSettled && e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) actions.toggle() }
             }
         })
         panel.addMouseMotionListener(object : MouseMotionAdapter() {
             override fun mouseDragged(e: MouseEvent) {
                 IslandLog.guard("IslandWindow", "mouseDragged.callback_failed") {
+                    if (!panel.hoverSettled) return
                     val start = press ?: return
                     val origin = dragOrigin ?: return
                     val current = e.locationOnScreen
@@ -205,23 +221,34 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         settings = store.read()
         val now = System.nanoTime()
         frameClock.frameStarted(now)
+        val pacingInterval = frameClock.interval(window.graphicsConfiguration.device, settings.performance)
+        frameClock.earlyDeliveryDelay(now, pacingInterval)?.let {
+            frameInterval = it
+            return
+        }
         val controlsBlocked = menu.aboutVisible
         pointerPresence?.setSuppressed(controlsBlocked)
         val dt = ((now - lastFrame) / 1_000_000_000.0).coerceIn(0.0, .1)
         lastFrame = now
         val performance = settings.performance
+        systemUi?.update(settings.enabled, performance)
         diagnostics.tick(performance)
         val clickThrough = (settings.clickThrough || settings.autoHideOnHover) &&
             (native.supportsClickThrough || inputRegion != null)
         val snap = timeline.snapshot()
+        val systemHidden = systemUi?.hiddenReason
         if (settings.enabled && nativeAvailable && now >= nextScreenCheck) {
             try { fullscreen = settings.hideFullscreen && native.foregroundIsFullscreen(window) }
             catch (error: Exception) {
                 IslandLog.failure("IslandWindow", "caught.error", error); nativeAvailable = false; fullscreen = false; report(error) }
             nextScreenCheck = now + performance.screenCheckIntervalNs
         }
-        val visible = settings.enabled && (!settings.hidePaused || snap.playing) && (!settings.hideFullscreen || !fullscreen)
-        globalPointer?.setEnabled(clickThrough && settings.autoHideOnHover && visible)
+        val paused = settings.hidePaused && !snap.playing
+        val showContent = !paused && systemHidden == null
+        val visible = settings.enabled && (!settings.hideFullscreen || !fullscreen) &&
+            hoverVisibility.shouldRender(showContent, window.isVisible, performance.animateLayout)
+        renderer.suppressInput(!showContent)
+        globalPointer?.setEnabled(clickThrough && settings.autoHideOnHover && visible && showContent)
         val levels = if (!snap.playing || !settings.showsSpectrum) FloatArray(4)
             else when (performance.spectrumMode) {
                 SpectrumMode.LIVE -> if (spectrumFallback()) SyntheticSpectrum.levels(snap.positionMs) else spectrum()
@@ -231,16 +258,21 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         spout?.tick(settings, snap, levels, now)
         if (!visible) {
             panel.expanded = false
+            panel.hoverSettled = false
+            panel.cancelInteractions()
             // Avoid changing the native bounds or painting while the transparent peer is hidden.
             if (window.isVisible) window.isVisible = false
             if (!settings.enabled && !buffersReleased) {
                 panel.releaseBuffers(); window.releaseFrame()
                 renderer.release(); window.gpuRendering = false
-                canvasWidth = 0; canvasHeight = 0
+                canvasCapacity.reset()
                 buffersReleased = true
             }
             surface.hoverPose = IslandHoverMotion.Pose.HIDDEN
-            hoverVisibility.update(false, null, Rectangle(), dt, true, settings.notch)
+            surface.clearGpuFrame()
+            // Keep a paused reveal at zero so playback resumes through the same motion.
+            // Other policies retain their immediate native hide/show behavior.
+            hoverVisibility.update(false, null, Rectangle(), dt, true, settings.notch, show = showContent)
             hoverActive = false
             pointerPresence?.reset()
             nextTopmostCheck = 0
@@ -248,6 +280,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             fullscreenHidden = settings.enabled && settings.hideFullscreen && fullscreen
             diagnostics.sample(window, when {
                 !settings.enabled -> "disabled"
+                systemHidden != null -> systemHidden
                 settings.hidePaused && !snap.playing -> "paused"
                 else -> "fullscreen"
             }, performance, presentedFrames, renderer.rendererInfo)
@@ -283,7 +316,8 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             hoverActive -> hoverRetention
             else -> overIsland
         }
-        panel.expanded = !controlsBlocked && !clickThrough && (dragging || panel.progress.dragging || hoverActive)
+        panel.expanded = !paused && surface.hoverPose.fullyShown && !controlsBlocked && !clickThrough &&
+            (dragging || panel.progress.dragging || hoverActive)
         val visibleLines = ActiveLyrics.select(snap, settings.experimentalMultiLine)
         if (visibleLines != lastLines || snap.track != previousSnapshot?.track) {
             panel.outgoing = previousSnapshot?.takeIf { it.track == snap.track }
@@ -326,11 +360,20 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         val targetCanvasHeight = maxOf(currentHeight, desired.height, panel.reservedContentHeight,
             settings.fontSize * 4 + IslandTextBlock.EXPANDED_HEIGHT + 60)
         val canvasPadding = IslandHoverGeometry.padding(maxOf(settings.maxWidth, currentWidth), targetCanvasHeight, settings.notch)
-        canvasWidth = maxOf(canvasWidth, settings.maxWidth + canvasPadding.left + canvasPadding.right, presentationBounds.width)
-        canvasHeight = maxOf(canvasHeight, targetCanvasHeight + canvasPadding.top + canvasPadding.bottom, presentationBounds.height)
-        surface.renderCapacity.setSize(canvasWidth, canvasHeight)
+        val previousCanvasWidth = canvasCapacity.width
+        val previousCanvasHeight = canvasCapacity.height
+        canvasCapacity.update(
+            maxOf(settings.maxWidth + canvasPadding.left + canvasPadding.right, presentationBounds.width),
+            maxOf(targetCanvasHeight + canvasPadding.top + canvasPadding.bottom, presentationBounds.height), now,
+            settled = !dragging && !panel.progress.dragging && !expandedMotion.animating && panel.transition >= 1.0 &&
+                abs(width - desired.width) < 1.0 && abs(height - desired.height) < 1.0)
+        if (canvasCapacity.width < previousCanvasWidth || canvasCapacity.height < previousCanvasHeight) {
+            panel.releaseBuffers()
+            window.releaseFrame()
+        }
+        surface.renderCapacity.setSize(canvasCapacity.width, canvasCapacity.height)
         val preferredCanvas = IslandPlacement.bounds(screen, IslandPlacement.anchorPoint(presentationBounds, placementAnchor),
-            canvasWidth, canvasHeight, placementAnchor)
+            canvasCapacity.width, canvasCapacity.height, placementAnchor)
         val bounds = if (stableTranslucentCanvas) {
             IslandPlacement.stableCanvasBounds(screen, presentationBounds, preferredCanvas, window.bounds)
         } else presentationBounds
@@ -340,24 +383,26 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         surface.setSize(bounds.width, bounds.height)
         panel.setBounds(islandBounds.x - bounds.x, islandBounds.y - bounds.y, islandBounds.width, islandBounds.height)
         panel.prepareBuffers(window.graphicsConfiguration.defaultTransform)
-        inputRegion?.let { input ->
-            val scale = window.graphicsConfiguration.defaultTransform
-            val shape = if (clickThrough) Rectangle() else scale.createTransformedShape(surface.inputRegion())
-            input.update(window, shape, listOf(panel.bounds, settings.shape, settings.cornerRoundness, settings.squircle,
-                placementAnchor, scale.scaleX, scale.scaleY, clickThrough))
-        }
         val hoverRegion = java.awt.geom.AffineTransform.getTranslateInstance(
             islandBounds.x.toDouble(), islandBounds.y.toDouble()
         ).createTransformedShape(IslandGeometry.silhouette(panel.width, panel.height, settings.shape,
             settings.cornerRoundness, settings.squircle))
         surface.hoverPose = hoverVisibility.update(
             clickThrough && settings.autoHideOnHover, mouse, hoverRegion, dt,
-            !performance.animateLayout, settings.notch)
+            !performance.animateLayout, settings.notch, show = !paused)
         panel.hoverSettled = surface.hoverPose.fullyShown
         panel.updateProgressTransition(dt)
         panel.doLayout()
+        val inputClickThrough = clickThrough || !surface.hoverPose.fullyShown
+        inputRegion?.let { input ->
+            val scale = window.graphicsConfiguration.defaultTransform
+            val shape = if (inputClickThrough) Rectangle() else scale.createTransformedShape(surface.inputRegion())
+            input.update(window, shape, listOf(panel.bounds, settings.notch, settings.cornerRoundness,
+                placementAnchor, scale.scaleX, scale.scaleY, inputClickThrough))
+        }
         if (!window.isVisible) {
             window.isVisible = true
+            if (startupVisibleAt == 0L) startupVisibleAt = now
             nextTopmostCheck = 0
         }
         if (fullscreenHidden) {
@@ -369,29 +414,43 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             nextTopmostCheck = 0
             surface.repaint()
         }
-        if (topmostAvailable && now >= nextTopmostCheck) {
-            try { native.reinforceTopmost(window) }
-            catch (error: Exception) {
-                IslandLog.failure("IslandWindow", "caught.error", error); topmostAvailable = false; report(error) }
-            nextTopmostCheck = now + performance.topmostCheckIntervalNs
+        if (now >= nextTopmostCheck) {
+            val wasAvailable = topmostAvailable
+            try {
+                topmostAvailable = native.reinforceTopmost(window, performance.topmostRefreshIntervalNs)
+            } catch (error: Exception) {
+                IslandLog.failure("IslandWindow", "topmost.failed", error)
+                topmostAvailable = false
+                if (wasAvailable) report(error)
+            }
+            if (!wasAvailable && topmostAvailable) IslandLog.event("window", "topmost.recovered")
+            nextTopmostCheck = now + if (topmostAvailable) performance.topmostCheckIntervalNs
+                else performance.topmostRetryIntervalNs
         }
-        if (nativeAvailable && clickThroughApplied != clickThrough) {
-            try { native.clickThrough(window, clickThrough); clickThroughApplied = clickThrough }
+        if (nativeAvailable && clickThroughApplied != inputClickThrough) {
+            try { native.clickThrough(window, inputClickThrough); clickThroughApplied = inputClickThrough }
             catch (error: Exception) {
                 IslandLog.failure("IslandWindow", "caught.error", error); nativeAvailable = false; report(error) }
         }
-        if (renderer.active) renderer.draw()
-        else if (Platform.isLinux()) {
+        if (renderer.active) {
+            surface.publishGpuFrame(panel.gpuFrame(surface.hoverPose, panel.x, panel.y))
+            renderer.draw()
+        } else if (Platform.isLinux()) {
             // The isolated Linux JVM uses XRender, and publishes one complete buffered frame.
             // Never clear the on-screen drawable or reshape it during layout animation.
             window.graphics?.let { graphics ->
                 try { window.paint(graphics) } finally { graphics.dispose() }
             }
         } else surface.repaint()
-        diagnostics.sample(window, if (settings.autoHideOnHover && surface.hoverPose.reveal < .01) "hover_hidden" else "visible",
+        val health = diagnostics.sample(window, when {
+            paused -> "pausing"
+            settings.autoHideOnHover && surface.hoverPose.reveal < .01 -> "hover_hidden"
+            else -> "visible"
+        },
             performance, presentedFrames, renderer.rendererInfo,
             nativeAvailable && native.supportsClickThrough || inputRegion != null, topmostAvailable,
             if (settings.autoHideOnHover && clickThrough) mouse != null else null)
+        if (health != null) recoverPresentationIfNeeded(health, now)
         val displayInterval = frameClock.interval(device, performance)
         frameInterval = when {
             press != null || !performance.animateLayout -> displayInterval
@@ -400,6 +459,69 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                 maxOf(displayInterval, 50_000_000L)
             else -> displayInterval
         }
+    }
+
+    /**
+     * Startup-only presentation repair. First try a native topmost transition; if the
+     * compositor still reports the window as missing/not topmost, rebuild the display layer
+     * exactly once more without ever changing the persisted enabled setting.
+     */
+    private fun recoverPresentationIfNeeded(health: WindowHealth, now: Long) {
+        if (closed || !settings.enabled || startupVisibleAt == 0L ||
+            now - startupVisibleAt > STARTUP_RECOVERY_WINDOW_NS ||
+            now < nextPresentationRecovery || presentationRecoveries >= MAX_PRESENTATION_RECOVERIES) return
+        var stage = when (health) {
+            WindowHealth.TOPMOST_MISSING -> if (presentationRecoveries == 0) "topmost" else "rebuild"
+            WindowHealth.NATIVE_INVISIBLE, WindowHealth.AWT_HIDDEN, WindowHealth.PEER_MISSING -> "rebuild"
+            else -> return
+        }
+        presentationRecoveries++
+        nextPresentationRecovery = now + PRESENTATION_RETRY_DELAY_NS
+        IslandLog.event("window", "presentation_recovery.started", mapOf(
+            "stage" to stage, "reason" to health.name, "attempt" to presentationRecoveries))
+        if (stage == "topmost") {
+            try {
+                native.forceTopmost(window)
+                topmostAvailable = true
+                nextTopmostCheck = 0
+                surface.repaint()
+                if (renderer.active) {
+                    surface.publishGpuFrame(panel.gpuFrame(surface.hoverPose, panel.x, panel.y))
+                    renderer.draw()
+                }
+            } catch (error: Exception) {
+                IslandLog.failure("window", "presentation_recovery.topmost_failed", error)
+                stage = "rebuild"
+                rebuildPresentation("topmost_failed")
+            }
+        } else {
+            rebuildPresentation(health.name)
+        }
+        IslandLog.event("window", "presentation_recovery.completed", mapOf(
+            "stage" to stage, "reason" to health.name, "attempt" to presentationRecoveries))
+    }
+
+    /** Internal equivalent of toggling the desktop island off and on, without changing config. */
+    private fun rebuildPresentation(reason: String) {
+        panel.expanded = false
+        panel.hoverSettled = false
+        panel.cancelInteractions()
+        if (window.isVisible) window.isVisible = false
+        panel.releaseBuffers()
+        window.releaseFrame()
+        renderer.release()
+        window.gpuRendering = false
+        canvasCapacity.reset()
+        buffersReleased = true
+        surface.hoverPose = IslandHoverMotion.Pose.HIDDEN
+        surface.clearGpuFrame()
+        hoverActive = false
+        clickThroughApplied = null
+        nextScreenCheck = 0
+        nextTopmostCheck = 0
+        frameInterval = 200_000_000L
+        surface.repaint()
+        IslandLog.event("window", "presentation_rebuild", mapOf("reason" to reason))
     }
 
     /** Keep one outstanding frame and avoid adding rendering time to the target interval. */
@@ -458,7 +580,21 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
 
     override fun close() {
         if (closed) return
-        closed = true; diagnostics.close(); frameScheduler.shutdownNow(); renderer.close(); spout?.close(); panel.close(); menu.close()
-        pointerPresence?.close(); globalPointer?.close(); inputRegion?.close(); window.releaseFrame(); window.dispose()
+        closed = true
+        fun release(name: String, action: () -> Unit) {
+            try { action() } catch (error: Throwable) { IslandLog.failure("window", "release.$name.failed", error) }
+        }
+        release("scheduler") { frameScheduler.shutdownNow() }
+        release("systemUi") { systemUi?.close() }
+        release("diagnostics") { diagnostics.close() }
+        release("renderer") { renderer.close() }
+        release("spout") { spout?.close() }
+        release("panel") { panel.close() }
+        release("menu") { menu.close() }
+        release("pointerPresence") { pointerPresence?.close() }
+        release("globalPointer") { globalPointer?.close() }
+        release("inputRegion") { inputRegion?.close() }
+        release("frame") { window.releaseFrame() }
+        release("peer") { window.dispose() }
     }
 }

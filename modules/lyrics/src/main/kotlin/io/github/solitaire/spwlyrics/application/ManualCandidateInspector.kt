@@ -4,10 +4,7 @@ import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
 import io.github.solitaire.spwlyrics.provider.LyricsProvider
 import java.util.LinkedHashMap
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 internal data class ManualCandidateRequest(
     val provider: LyricsProvider,
@@ -27,22 +24,13 @@ internal class ManualCandidateInspector(
 
     fun inspect(requests: List<ManualCandidateRequest>): List<LyricsCandidate> {
         if (requests.isEmpty()) return emptyList()
-        val executor = Executors.newFixedThreadPool(
-            minOf(maxParallelism, requests.size),
-        ) { runnable ->
-            Thread(runnable, "spw-manual-lyrics-${THREAD_NUMBER.incrementAndGet()}").apply { isDaemon = true }
+        val documentsByIndex = ProviderTaskPool(minOf(maxParallelism, requests.size)).use { pool ->
+            val tasks = requests.map { request -> { cached(request.candidate) ?: fetch(request) } }
+            pool.collect(tasks, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
+                .associate { it.index to it.value }
         }
-        return try {
-            val tasks = requests.map { request ->
-                Callable { cached(request.candidate) ?: fetch(request) }
-            }
-            val futures = executor.invokeAll(tasks, timeoutMillis, TimeUnit.MILLISECONDS)
-            requests.zip(futures).map { (request, future) ->
-                val document = runCatching { if (future.isCancelled) null else future.get() }.getOrNull()
-                request.candidate.copy(qualityHint = document?.quality)
-            }
-        } finally {
-            executor.shutdownNow()
+        return requests.mapIndexed { index, request ->
+            request.candidate.copy(qualityHint = documentsByIndex[index]?.quality)
         }
     }
 
@@ -56,7 +44,7 @@ internal class ManualCandidateInspector(
             ?.also { cache(request.candidate, it) }
 
     @Synchronized
-    private fun cache(candidate: LyricsCandidate, document: LyricsDocument) {
+    fun cache(candidate: LyricsCandidate, document: LyricsDocument) {
         documents[cacheKey(candidate)] = document
     }
 
@@ -66,6 +54,5 @@ internal class ManualCandidateInspector(
         const val DEFAULT_TIMEOUT_MILLIS = 7_000L
         const val DEFAULT_PARALLELISM = 8
         const val DEFAULT_CACHE_SIZE = 64
-        val THREAD_NUMBER = AtomicInteger()
     }
 }

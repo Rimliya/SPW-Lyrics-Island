@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.awt.font.TextAttribute
 import kotlin.math.abs
 
-/** Creates the shared MiSans UI font, the bundled default lyric font, and custom lyric fonts. */
+/** Creates the shared PingFang UI font, bundled default lyric font, and custom lyric fonts. */
 internal object SystemUiFont {
     private data class InstalledFace(val font: Font, val weight: Int)
 
@@ -23,7 +23,12 @@ internal object SystemUiFont {
         GraphicsEnvironment.getLocalGraphicsEnvironment().allFonts.toList()
     }
     private val installedFamilies = ConcurrentHashMap<String, List<InstalledFace>>()
-    fun derive(style: Int, size: Float): Font = bundledMiSans.deriveFont(style, size)
+    private data class GlyphKey(val text: String, val style: Int)
+    private val glyphCandidates = ConcurrentHashMap<Int, List<Font>>()
+    private val glyphFaces = object : LinkedHashMap<GlyphKey, Font?>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GlyphKey, Font?>) = size > 512
+    }
+    fun derive(style: Int, size: Float): Font = bundledPingFangFace.deriveFont(style, size)
 
     fun lyric(family: String, weight: LyricFontWeight, size: Float): Font {
         if (family == DEFAULT_LYRIC_FONT_FAMILY) return bundledPingFang(weight, size)
@@ -159,14 +164,6 @@ internal object SystemUiFont {
         return candidates.firstOrNull { Files.isRegularFile(it) }
     }
 
-    private val bundledMiSans by lazy {
-        val resource = "/fonts/MiSansVF.ttf"
-        val stream = checkNotNull(SystemUiFont::class.java.getResourceAsStream(resource)) {
-            "内置字体资源缺失：$resource"
-        }
-        stream.use { Font.createFont(Font.TRUETYPE_FONT, it) }
-    }
-
     private val bundledPingFangFace by lazy {
         val resource = "/fonts/PingFang.ttc"
         val stream = checkNotNull(SystemUiFont::class.java.getResourceAsStream(resource)) {
@@ -180,8 +177,7 @@ internal object SystemUiFont {
             TextAttribute.SIZE to size))
 
     fun lyricFallback(weight: LyricFontWeight, size: Float): Font =
-        bundledMiSans.deriveFont(mapOf(TextAttribute.WEIGHT to lyricAwtWeight(weight),
-            TextAttribute.SIZE to size))
+        bundledPingFang(weight, size)
 
     private fun lyricAwtWeight(weight: LyricFontWeight): Float {
         val anchors = listOf(
@@ -204,6 +200,27 @@ internal object SystemUiFont {
     fun glyphFallback(reference: Font): Font {
         val style = if (reference.inferredWeight >= 600) Font.BOLD else Font.PLAIN
         return Font(Font.SANS_SERIF, style, reference.size.coerceAtLeast(1)).deriveFont(reference.size2D)
+    }
+
+    /** Logical fonts omit some installed script fonts; keep each grapheme in a single physical face. */
+    fun installedGlyphFallback(text: String, reference: Font): Font? {
+        val style = reference.style
+        val key = GlyphKey(text, style)
+        synchronized(glyphFaces) {
+            // Cache unsupported clusters too, so a missing font never causes a scan on every line.
+            if (glyphFaces.containsKey(key)) return glyphFaces[key]?.deriveFont(style, reference.size2D)
+        }
+        val candidates = glyphCandidates.computeIfAbsent(style) {
+            val weight = if (style and Font.BOLD != 0) 700 else 400
+            val italic = style and Font.ITALIC != 0
+            installedFonts.sortedWith(compareBy<Font>(
+                { if (it.isItalicFace == italic) 0 else 1 },
+                { abs(it.inferredWeight - weight) }
+            ))
+        }
+        val face = candidates.firstOrNull { it.canDisplayUpTo(text) < 0 }
+        synchronized(glyphFaces) { glyphFaces[key] = face }
+        return face?.deriveFont(style, reference.size2D)
     }
 
     private fun belongsToFamily(font: Font, requested: String): Boolean {

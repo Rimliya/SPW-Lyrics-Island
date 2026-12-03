@@ -25,8 +25,10 @@ class PluginSettings(
     private val listener = Consumer<ConfigHelper> {
         // SPW saves settings through a separate helper; the callback can still hold cached values.
         if (!it.reload()) return@Consumer
-        replacementPolicy.set(readPolicy(it))
-        similarityLevel.set(readSimilarity(it))
+        val nextPolicy = readPolicy(it)
+        val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
+        val nextSimilarity = readSimilarity(it)
+        val similarityChanged = similarityLevel.getAndSet(nextSimilarity) != nextSimilarity
         prefetchNext.set(readPrefetch(it))
         val next = readSelection(it)
         val changed = next.getOrNull()?.let { value -> selection.getAndSet(value) != value } ?: false
@@ -34,7 +36,7 @@ class PluginSettings(
         if (invalid != null && invalid != invalidInput) notify("排序未生效，已保留上一次有效设置。$invalid")
         invalidInput = invalid
         val key = it.get("lrcshare_api_key", "").trim()
-        if (shareKey.getAndSet(key) != key || changed) onSelectionChanged()
+        if (shareKey.getAndSet(key) != key || changed || policyChanged || similarityChanged) onSelectionChanged()
     }
 
     init {

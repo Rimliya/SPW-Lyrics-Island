@@ -71,18 +71,33 @@ the lens dimensions. No Compose components are incorporated.
 Jaudiotagger 3.0.1, Copyright Paul Taylor and contributors.
 https://www.jthink.net/jaudiotagger/
 Unmodified library under LGPL-2.1-or-later (licenses/LGPL-2.1.txt).
-Used only for local metadata reading. The replaceable library JAR is in lib/;
-its corresponding upstream source JAR is included in source/.
+Used for local metadata reading and writing. The replaceable library JAR is in lib/;
+its matching source JAR is linked in THIRD_PARTY_NOTICES.md.
 
 MiSans VF, Copyright Xiaomi.
 https://hyperos.mi.com/font
-Bundled for plugin UI text, both Windows right-click menus, the font picker
-preview, and the optional built-in MiSans lyric font.
-License terms accompany the distribution in licenses/MiSans-License.pdf.
+MiSans is not distributed as a standalone font by this plugin. The bundled
+PingFang-style lyric font uses MiSans VF glyphs as a base component, so its
+license is retained at licenses/MiSans-License.pdf.
 
 PingFang-style lyric font (PingFang.ttc), provided by the fork maintainer.
 Bundled as the default lyric font. Source and usage terms are recorded in
 licenses/PingFang-NOTICE.txt.
+
+SPW Tag Workbench
+Copyright (C) 2026 salt-workshop contributors
+https://github.com/univers629/SPW-Tag-Workbench
+Fork: https://github.com/Rimliya/SPW-Tag-Workbench
+Source branch: feat/embedded-workbench
+Licensed under GNU General Public License, version 3 only (GPL-3.0-only).
+Embedded as modules/tag-workbench and adapted by the Combined distribution:
+standalone plugin lifecycle, sidebar, floating button, AppNavigation replacement
+and extension registration were removed. The combined adapter owns initialization,
+playback forwarding and the unified Lyrics/Workbench entry. Tag editing, artwork,
+lyrics, spectrum, timing and ReplayGain code remains attributed to its upstream.
+Full license and third-party notices: classes/licenses/tag-workbench/.
+libebur128 1.2.6 is Copyright (c) 2011 Jan Kokemuller and licensed under MIT;
+its license is included at classes/licenses/tag-workbench/libebur128-COPYING.txt.
 
 Combined SPW Lyrics Island distribution
 SPW Lyrics module Copyright (C) 2026 GaBoron, licensed under the MIT License.

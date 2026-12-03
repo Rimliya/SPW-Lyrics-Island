@@ -14,6 +14,7 @@ internal data class MetadataEditorState(
     val onlineImport: io.github.solitaire.spwlyrics.domain.OnlineMetadataImport? = null,
     val draft: AudioMetadata = AudioMetadata(),
     val format: MetadataLyricsFormat = MetadataLyricsFormat.TTML,
+    val importOnlyMissing: Boolean = true,
     val sourceDocument: LyricsDocument? = null,
     val preview: LyricsDocument? = null,
     val structured: EditableLyrics? = null,
@@ -32,11 +33,20 @@ internal data class MetadataEditorState(
     val dirty get() = loaded != null && (draft != loaded.metadata || lineEdits.isNotEmpty())
     val lyricsChanged get() = loaded != null && draft.lyrics != loaded.metadata.lyrics
     val canEditRows get() = loaded != null && !busy && structuredError == null && (structured != null || draft.lyrics.isBlank())
-    val canSave get() = dirty && !busy && pendingDiscard == null && !validating &&
-        (!(lyricsChanged || lineEdits.isNotEmpty()) || previewError == null)
+    val canSave get() = dirty && !busy && pendingDiscard == null &&
+        (!(lyricsChanged || lineEdits.isNotEmpty()) || draft.lyrics.isBlank() || !validating && previewError == null)
     fun line(id: Int): EditableLyricLine? = lineEdits[id] ?: structured?.lines?.firstOrNull { it.id == id }
     fun vocalPart(line: EditableLyricLine): LyricVocalPart = TtmlVocalParts.part(line, structured?.mainAgent ?: "v1")
     val previewMainAgent get() = if (lineEdits.values.any { it.vocalPart != null }) "v1" else structured?.mainAgent ?: "v1"
+    val lineNumbers: Map<Int, Int> by lazy {
+        buildMap {
+            var number = 0
+            structured?.lines?.forEachIndexed { index, original ->
+                if (index == 0 || !(lineEdits[original.id] ?: original).background) number++
+                put(original.id, number)
+            }
+        }
+    }
     fun lineText(id: Int): String {
         val edited = line(id) ?: return ""
         val original = structured?.lines?.firstOrNull { it.id == id } ?: return edited.text

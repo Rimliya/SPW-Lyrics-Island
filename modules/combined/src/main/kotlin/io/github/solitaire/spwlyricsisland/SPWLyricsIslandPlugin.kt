@@ -1,14 +1,16 @@
 package io.github.solitaire.spwlyricsisland
 
 import com.xuncorp.spw.workshop.api.PluginContext
+import io.github.univers629.spwtagworkbench.EmbeddedWorkbenchRuntime
 import io.github.solitaire.spwlyrics.integration.PluginRuntime
+import io.github.solitaire.spwlyrics.integration.workspace.LyricsWorkspacePageRegistry
 import io.github.solitaire.spwisland.host.IslandPlugin
 import io.github.solitaire.spwisland.host.LegacyConfigMigration
 import io.github.solitaire.spwisland.ui.IslandMenuActions
 
 /**
- * Root lifecycle adapter. The two upstream modules keep their own runtimes and can be updated
- * independently; this class only coordinates startup and shutdown between them.
+ * Root lifecycle adapter. Upstream modules keep their own runtimes and can be updated
+ * independently; this class coordinates startup, page registration and shutdown between them.
  */
 class SPWLyricsIslandPlugin(context: PluginContext) : IslandPlugin(context) {
     override fun menuActions(): IslandMenuActions = object : IslandMenuActions {
@@ -27,18 +29,32 @@ class SPWLyricsIslandPlugin(context: PluginContext) : IslandPlugin(context) {
     override fun start() {
         super.start()
         try {
+            EmbeddedWorkbenchRuntime.start(
+                pluginId = pluginContext.pluginId,
+                pluginVersion = pluginContext.pluginVersion,
+                spwVersion = pluginContext.spwVersion,
+                pluginPath = pluginContext.pluginPath,
+            )
+            TagPlaybackBridge.start()
+            LyricsWorkspacePageRegistry.setWorkbench(EmbeddedTagWorkbenchPage)
             PluginRuntime.install()
         } catch (error: Throwable) {
+            TagPlaybackBridge.stop()
+            LyricsWorkspacePageRegistry.setWorkbench(null)
             runCatching { PluginRuntime.close() }
+            runCatching { EmbeddedWorkbenchRuntime.stop() }
             super.stop()
             throw error
         }
     }
 
     override fun stop() {
+        TagPlaybackBridge.stop()
         try {
+            LyricsWorkspacePageRegistry.setWorkbench(null)
             PluginRuntime.close()
         } finally {
+            runCatching { EmbeddedWorkbenchRuntime.stop() }
             super.stop()
         }
     }

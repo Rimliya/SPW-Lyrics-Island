@@ -19,6 +19,8 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_25)
         freeCompilerArgs.add("-jvm-default=no-compatibility")
+        optIn.add("com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi")
+        optIn.add("androidx.compose.ui.ExperimentalComposeUiApi")
     }
     sourceSets {
         main {
@@ -27,15 +29,24 @@ kotlin {
                 "modules/combined/src/main/kotlin",
                 "modules/island/src/main/kotlin",
                 "modules/lyrics/src/main/kotlin",
+                "modules/tag-workbench/src/main/kotlin",
+            )
+            kotlin.exclude(
+                "**/spwtagworkbench/MainPlugin.kt",
+                "**/spwtagworkbench/ui/HostPassthrough.kt",
+                "**/spwtagworkbench/extension/PlaybackExt.kt",
+                "**/spwtagworkbench/backend/host/TitlebarDiscovery.kt",
+                "**/spwtagworkbench/ui/titlebar/**",
             )
         }
         test {
-            kotlin.srcDirs("modules/island/src/test/kotlin", "modules/combined/src/test/kotlin")
+            kotlin.srcDirs("modules/island/src/test/kotlin", "modules/lyrics/src/test/kotlin", "modules/combined/src/test/kotlin")
         }
     }
 }
 
 sourceSets {
+    test { java.srcDir("api") }
     main {
         java.srcDirs(
             "modules/combined/src/main/java",
@@ -62,6 +73,7 @@ dependencies {
     implementation("net.jthink:jaudiotagger:3.0.1")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("io.github.moriafly:salt-ui:3.0.0-beta03")
     compileOnly("org.jetbrains.compose.desktop:desktop:1.12.2")
@@ -70,6 +82,9 @@ dependencies {
 
     metadataSources("net.jthink:jaudiotagger:3.0.1:sources")
     testImplementation(kotlin("stdlib"))
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation(workshop) { isTransitive = false }
     testImplementation("org.pf4j:pf4j:3.12.0")
     testImplementation("org.jetbrains.compose.desktop:desktop:1.12.2")
@@ -93,6 +108,7 @@ configurations.runtimeClasspath {
 val preferenceSources = listOf(
     layout.projectDirectory.file("modules/island/src/main/resources/preference_config.json"),
     layout.projectDirectory.file("modules/lyrics/src/main/resources/preference_config.json"),
+    layout.projectDirectory.file("modules/tag-workbench/src/main/resources/preference_config.json"),
 )
 val mergedPreferenceConfig = layout.buildDirectory.file("generated/resources/preference_config.json")
 val mergePreferences = tasks.register("mergePreferences") {
@@ -120,8 +136,19 @@ tasks.processResources {
     dependsOn(mergePreferences)
     doFirst { check(isWindows) { "Build the Windows-only plugin on Windows with the native toolchains installed" } }
     from(mergedPreferenceConfig)
-    from("modules/island/native/shared-fonts/MiSansVF.ttf") { into("fonts") }
+    from("modules/lyrics/src/main/resources") { include("hyphen/en-us.json.gz", "licenses/hyphen-1.14.1.txt") }
     from("modules/island/native/shared-fonts/PingFang.ttc") { into("fonts") }
+    from("modules/tag-workbench/src/main/resources/i18n") { into("i18n") }
+    from("modules/tag-workbench/src/main/resources/native") { into("native") }
+    from("modules/tag-workbench/src/main/resources/META-INF/LICENSE") {
+        into("licenses/tag-workbench"); rename { "LICENSE" }
+    }
+    from("modules/tag-workbench/THIRD_PARTY_NOTICES.md") {
+        into("licenses/tag-workbench")
+    }
+    from("modules/tag-workbench/native/COPYING") {
+        into("licenses/tag-workbench"); rename { "libebur128-COPYING.txt" }
+    }
     dependsOn("buildSpectrum", "buildWindowsTray", "buildWindowsGlass", "buildSpout")
     from(layout.buildDirectory.file("native/spw-spectrum.exe")) { into("native") }
     from(layout.buildDirectory.file("native/spw-island-tray.exe")) { into("native") }
@@ -140,10 +167,19 @@ tasks.processResources {
 }
 
 tasks.test {
+    useJUnitPlatform()
     // The island verification programs are JavaExec entry points, not JUnit tests.
     failOnNoDiscoveredTests = false
 }
 
+tasks.register<JavaExec>("bassSmoke") {
+    dependsOn("compileTestKotlin")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.solitaire.spwlyricsisland.BassTimingSmokeKt")
+    val bassDir = providers.gradleProperty("bassDir").orNull ?: error("Set -PbassDir=<directory containing bass.dll>")
+    val audioFiles = providers.gradleProperty("audioFiles").orNull ?: error("Set -PaudioFiles=<file|file|...>")
+    args(listOf(bassDir) + audioFiles.split('|'))
+}
 tasks.register<JavaExec>("combinedChecks") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
@@ -236,12 +272,13 @@ spmod {
     PluginId = "io.github.solitaire.spwlyricsisland"
     PluginName = "SPW Lyrics Island"
     PluginVersion = project.version.toString()
-    PluginProvider = "solitaire + 大肥鱼（感谢原作者 GaBoron）"
-    PluginDescription = "Lyrics island plus multi-source lyrics fetching for Salt Player for Windows; Windows x64 with OBS Spout2 output."
+    PluginProvider = "solitaire + 大肥鱼（感谢原作者 GaBoron、univers629 / salt-workshop contributors）"
+    PluginDescription = "Lyrics island, multi-source lyrics, music tag workbench and host-BASS timing analysis for Salt Player for Windows; Windows x64 with OBS Spout2 output."
     PluginHasConfig = true
     PluginOpenSourceUrl = projectUrl.get()
     PluginPermissions = listOf(
         com.xuncorp.spw.workshop.gradle.PluginPermission.LIBRARY_READ,
+        com.xuncorp.spw.workshop.gradle.PluginPermission.LIBRARY_WRITE,
         com.xuncorp.spw.workshop.gradle.PluginPermission.KEY_BINDINGS,
         com.xuncorp.spw.workshop.gradle.PluginPermission.CLASS_TRANSFORM,
     )
@@ -260,9 +297,14 @@ tasks.register<Zip>("sourceArchive") {
         into("modules/lyrics")
         exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "**/__pycache__/**", "**/*.pyc")
     }
+    from("modules/tag-workbench") {
+        into("modules/tag-workbench")
+        exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "**/__pycache__/**", "**/*.pyc")
+    }
     from("gradle") { into("gradle") }
     from("scripts") { into("scripts") }
     from("docs") { into("docs") }
+    from("api") { into("api") }
     from("licenses") { into("licenses") }
     from(
         "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat",
@@ -281,6 +323,7 @@ tasks.named<Zip>("plugin") {
         }
     }
     dependsOn(tasks.jar, "sourceArchive", "spoutChecks", "combinedChecks")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     archiveFileName.set("spw-lyrics-island-${project.version}.spmod")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     eachFile {
@@ -289,7 +332,6 @@ tasks.named<Zip>("plugin") {
         }
     }
     into("licenses") { from("licenses") }
-    into("source") { from(tasks.named("sourceArchive")); from(metadataSources) }
     from("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "README.md")
     exclude("**/kotlin-stdlib-*.jar", "**/annotations-*.jar")
 }

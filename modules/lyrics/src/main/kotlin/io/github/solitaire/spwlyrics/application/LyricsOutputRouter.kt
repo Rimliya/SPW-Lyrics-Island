@@ -12,7 +12,12 @@ interface NativeTtmlReceiver : AutoCloseable {
     /** Null means unavailable; the token changes when the receiver is registered again. */
     fun state(): Any?
     fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean
+    /** Select the host's active source. Null TTML means the receiver should follow host lyrics. */
+    fun select(query: TrackQuery, rawTtml: String?, offsetMs: Long): Boolean =
+        rawTtml != null && submit(query, rawTtml, offsetMs)
     fun clear(query: TrackQuery)
+    /** A playback provider can accept the complete document without a host lyric reload. */
+    fun selectDocument(query: TrackQuery, document: LyricsDocument?, offsetMs: Int): Boolean? = null
     override fun close() {}
 }
 
@@ -26,7 +31,7 @@ class LyricsOutputRouter(
     },
 ) : AutoCloseable {
     private enum class Delivery { PENDING, NATIVE, FALLBACK }
-    private data class Selection(val query: TrackQuery, val document: LyricsDocument, val delayMs: Int)
+    private data class Selection(val query: TrackQuery, val document: LyricsDocument?, val delayMs: Int)
 
     private val lock = Any()
     private var selection: Selection? = null
@@ -63,8 +68,9 @@ class LyricsOutputRouter(
             if (selection != expected) {
                 selection = expected
                 revision++
-                delivery = if (document.rawTtml == null) Delivery.FALLBACK else Delivery.PENDING
-                fallback = if (delayMs == 0) encoded else null
+                val empty = document.isInstrumental || document.lines.isEmpty()
+                delivery = if (empty || document.rawTtml == null) Delivery.FALLBACK else Delivery.PENDING
+                fallback = if (empty) "" else if (delayMs == 0) encoded else null
                 worker.execute(::reconcileSafely)
             }
         }
@@ -72,7 +78,21 @@ class LyricsOutputRouter(
 
     fun setDelay(query: TrackQuery, delayMs: Int) {
         val selected = synchronized(lock) { selection?.takeIf { sameTrack(it.query, query) } } ?: return
-        offer(query, selected.document, delayMs)
+        selected.document?.let { offer(query, it, delayMs) }
+    }
+
+    /** A local/ordinary LRC result must suppress an unrelated native TTML choice as well. */
+    fun followHost(query: TrackQuery) {
+        synchronized(lock) {
+            if (closed) return
+            val expected = Selection(query, null, 0)
+            if (selection == expected) return
+            selection = expected
+            fallback = null
+            delivery = Delivery.FALLBACK
+            revision++
+            worker.execute(::reconcileSafely)
+        }
     }
 
     /** Explicit handback also invalidates any submit already being parsed by the receiver. */
@@ -107,17 +127,18 @@ class LyricsOutputRouter(
             if (closed || revision != expectedRevision) return
             if (processedRevision == expectedRevision && receiverState == state) return
         }
-        val raw = selected.document.rawTtml
-        val accepted = raw != null && state != null && runCatching {
-            receiver.submit(selected.query, raw, selected.delayMs.toLong())
-        }.getOrDefault(false)
+        val raw = selected.document?.takeUnless { it.isInstrumental || it.lines.isEmpty() }?.rawTtml
+        val accepted = runCatching { receiver.selectDocument(selected.query, selected.document, selected.delayMs) }.getOrNull()
+            ?: (state != null && runCatching {
+            receiver.select(selected.query, raw, if (raw == null) 0 else selected.delayMs.toLong())
+        }.getOrDefault(false))
         if (!accepted) runCatching { receiver.clear(selected.query) }
         val stillCurrent = current(selected.query)
         val shouldRefresh = synchronized(lock) {
             if (closed || revision != expectedRevision || !stillCurrent) {
                 false
             } else {
-                val next = if (accepted) Delivery.NATIVE else Delivery.FALLBACK
+                val next = if (accepted && raw != null) Delivery.NATIVE else Delivery.FALLBACK
                 val changed = delivery != next
                 delivery = next
                 processedRevision = expectedRevision
@@ -150,5 +171,8 @@ class LyricsOutputRouter(
     }
 
     private fun sameTrack(left: TrackQuery, right: TrackQuery): Boolean =
-        left.path == right.path && (left.trackId.isBlank() || right.trackId.isBlank() || left.trackId == right.trackId)
+        if (left.isExternalPlayback || right.isExternalPlayback) left.playbackUri == right.playbackUri &&
+            left.playbackSessionId == right.playbackSessionId && left.playbackTrackRevision == right.playbackTrackRevision &&
+            left.playbackProvider == right.playbackProvider && left.playbackObjectName == right.playbackObjectName
+        else left.path == right.path && (left.trackId.isBlank() || right.trackId.isBlank() || left.trackId == right.trackId)
 }
