@@ -118,6 +118,9 @@ try {
     }
     foreach ($library in $libraries) {
         $name = Split-Path $library -Leaf
+        if ($name -match '^(?:salt-|ui2-desktop-|core-desktop-|haze-)') {
+            throw "Shared host UI library must not be packaged: $name"
+        }
         if ($name -match "^spw-media-(spw-adapter|sdk|runtime-core|native-worker)-") {
             throw "BASS-only package must not contain Media Runtime library: $name"
         }

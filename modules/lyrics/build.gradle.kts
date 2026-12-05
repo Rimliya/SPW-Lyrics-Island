@@ -5,8 +5,8 @@ plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.serialization") version "2.4.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
-    id("org.jetbrains.compose") version "1.12.2"
-    id("com.xuncorp.spw.workshop") version "0.1.0-dev23"
+    id("org.jetbrains.compose") version "1.13.0-rc01"
+    id("com.xuncorp.spw.workshop") version "0.1.0-dev24"
 }
 
 group = "io.github.solitaire.spwlyrics"
@@ -28,7 +28,7 @@ kotlin {
 
 dependencies {
     compileOnly(kotlin("stdlib"))
-    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev23") {
+    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24") {
         isTransitive = false
     }
     compileOnly("org.pf4j:pf4j:3.12.0")
@@ -37,13 +37,13 @@ dependencies {
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
     // The host renders plugin pages with its Compose classes and platform-native Skiko.
-    compileOnly("org.jetbrains.compose.desktop:desktop:1.12.2")
+    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
     // JNA stays host-provided. Timing analysis attaches to the host's already initialized BASS.
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
-    implementation("io.github.moriafly:salt-ui:3.0.0-beta03")
+    compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
-    testImplementation("org.jetbrains.compose.desktop:desktop:1.12.2")
+    testImplementation("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

@@ -30,9 +30,8 @@ internal fun HostLyricsSurface(bridge: HostUiBridge, workspace: LyricsWorkspace)
             bridge.HostPage()
             bridge.capture(currentComposer)
         }
-        val dark = bridge.isDarkTheme()
         LyricsTransition(workspace.session, Modifier.fillMaxSize()) { session ->
-            if (session != null) HostLyricsPage(workspace, dark, session)
+            if (session != null) HostLyricsPage(workspace, session)
         }
     }
 }

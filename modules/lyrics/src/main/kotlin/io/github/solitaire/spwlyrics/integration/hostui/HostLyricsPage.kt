@@ -10,14 +10,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
-import io.github.solitaire.spwlyrics.integration.composeui.DesktopTheme
 import io.github.solitaire.spwlyrics.integration.workspace.LyricsWorkspace
 import io.github.solitaire.spwlyrics.integration.workspace.LyricsWorkspaceContent
 import io.github.solitaire.spwlyrics.integration.workspace.LyricsWorkspaceSession
 
 /** Input belongs to the workspace above the player's reserved area. */
 @Composable
-internal fun HostLyricsPage(workspace: LyricsWorkspace, isDarkTheme: Boolean, session: LyricsWorkspaceSession) {
+internal fun HostLyricsPage(workspace: LyricsWorkspace, session: LyricsWorkspaceSession) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(session) { focus.requestFocus() }
     WorkspaceInputSurface(Modifier.fillMaxSize().padding(bottom = 96.dp).focusRequester(focus)
@@ -26,8 +25,6 @@ internal fun HostLyricsPage(workspace: LyricsWorkspace, isDarkTheme: Boolean, se
                 workspace.requestLeave {}; true
             } else false
         }.focusGroup().focusable()) {
-        DesktopTheme(isDarkTheme) {
-            LyricsWorkspaceContent(session, workspace::dismiss)
-        }
+        LyricsWorkspaceContent(session, workspace::dismiss)
     }
 }

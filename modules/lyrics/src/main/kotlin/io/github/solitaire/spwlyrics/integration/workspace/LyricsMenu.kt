@@ -3,8 +3,8 @@ package io.github.solitaire.spwlyrics.integration.workspace
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import com.moriafly.salt.ui.popup.PopupMenu
-import com.moriafly.salt.ui.popup.PopupMenuItem
+import com.moriafly.salt.ui.Text
+import com.moriafly.salt.ui.popup.PopupActionMenu
 import io.github.solitaire.spwlyrics.integration.composeui.DesktopButton
 import io.github.solitaire.spwlyrics.integration.composeui.DesktopGlyph
 
@@ -15,9 +15,9 @@ internal fun <T> LyricsMenu(label: String, choices: List<T>, selected: T, title:
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
         DesktopButton(label, { expanded = true }, enabled = enabled, glyph = DesktopGlyph.Chevron)
-        PopupMenu(expanded && enabled, { expanded = false }) {
+        PopupActionMenu(expanded && enabled, { expanded = false }) {
             choices.forEach { choice ->
-                PopupMenuItem(onClick = { select(choice); expanded = false }, selected = choice == selected, text = title(choice))
+                radioItem(text = { Text(title(choice)) }, selected = choice == selected, onClick = { select(choice) })
             }
         }
     }

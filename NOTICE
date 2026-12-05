@@ -24,7 +24,7 @@ SPW Workshop API and example build layout
 Copyright (C) 2025 Moriafly
 https://github.com/Moriafly/spw-workshop-api
 Licensed under the Apache License, Version 2.0.
-API dependency: 0.1.0-dev23, provided by the host, not bundled.
+API dependency: 0.1.0-dev24, provided by the host, not bundled.
 Build layout adapted for this plugin; no API implementation is vendored.
 
 The Gradle wrapper is from the SPW Workshop API repository (tag 0.1.0-dev20),

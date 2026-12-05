@@ -1,6 +1,6 @@
 # 安装与更新
 
-1. 确认 SPW 为 1.19.0 或更高版本，使用 Java 25。
+1. 本分支的 1.11.0 测试包要求 SPW 1.20.0、Workshop API dev24 和 Java 25。SPW 1.19 / dev23 请使用正式版 1.10.2-BASS-GPU。
 2. 从 [Releases](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) 下载 `spw-lyrics-island-<版本>.spmod`。
 3. 在 SPW 的创意工坊 / 插件管理中选择本地安装或导入。
 4. 启用插件。设置页会同时出现“灵动词岛”“SPW Lyrics”和“音乐标签工作台”；顶部歌词入口默认打开标签工作台。

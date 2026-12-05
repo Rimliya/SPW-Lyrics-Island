@@ -5,19 +5,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.SendChannel
 import org.jetbrains.skia.*
 import org.jetbrains.skiko.SkiaLayer
-import org.jetbrains.skiko.SkiaLayerProperties
 import java.lang.reflect.Field
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Version-bound Skiko 0.150.2 access; no native object layouts or COM pointer offsets. */
+/** Version-bound Skiko 0.156.1 access; no native object layouts or COM pointer offsets. */
 internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
     data class Adapter(val name: String, val priority: Int)
-    class BackdropWake(private val job: Job, private val frames: SendChannel<Unit>) {
+    class BackdropWake(private val job: Job, private val frames: SendChannel<Unit>,
+                       private val updateRequested: AtomicBoolean) {
         private val pending = AtomicBoolean()
 
         fun request(): Boolean {
             if (!job.isActive) return false
             if (!pending.compareAndSet(false, true)) return true
+            updateRequested.set(true)
             if (frames.trySend(Unit).isSuccess) return true
             pending.set(false)
             return false
@@ -28,8 +29,11 @@ internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
         fun sampleStarted() { pending.set(false) }
     }
 
-    private data class Access(val redrawer: Any, val lock: Any, val handler: Any, val context: Field,
+    private data class Access(val driver: Any, val renderer: Any, val lock: Any, val context: Field,
                               val adapter: Adapter)
+    private val frameDriverGetter by lazy {
+        SkiaLayer::class.java.getMethod("getFrameDriver\$org_jetbrains_skiko_skiko")
+    }
     private var access: Access? = null
     private var incompatible = false
     var failure: String? = null
@@ -38,21 +42,19 @@ internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
     private fun find(): Access? {
         if (incompatible) return null
         return try {
-            val redrawer = SkiaLayer::class.java.getMethod("getRedrawer\$skiko").invoke(layer) ?: return null
-            access?.takeIf { it.redrawer === redrawer } ?: run {
-                if (redrawer.javaClass.name != "org.jetbrains.skiko.redrawer.Direct3DRedrawer") {
-                    failure = "当前绘制后端不是 Skiko Direct3D：${redrawer.javaClass.simpleName}"
+            val driver = frameDriverGetter.invoke(layer) ?: return null
+            access?.takeIf { it.driver === driver } ?: run {
+                val renderer = driver.javaClass.getDeclaredMethod("getRenderer")
+                    .apply { isAccessible = true }.invoke(driver)
+                val type = renderer.javaClass
+                if (type.name != "org.jetbrains.skiko.renderer.Direct3DRenderer") {
+                    failure = "当前绘制后端不是 Skiko Direct3D：${type.simpleName}"
                     return null
                 }
-                fun field(type: Class<*>, name: String) = type.getDeclaredField(name).apply { isAccessible = true }
-                val type = redrawer.javaClass
-                val lock = field(type, "drawLock").get(redrawer)
-                val handler = field(type, "contextHandler").get(redrawer)
-                val context = field(Class.forName("org.jetbrains.skiko.context.ContextHandler", false,
-                    type.classLoader), "context")
-                val name = type.getMethod("getAdapterName").invoke(redrawer) as String
-                val properties = field(type, "properties").get(redrawer) as SkiaLayerProperties
-                Access(redrawer, lock, handler, context, Adapter(name, properties.adapterPriority.ordinal))
+                val lock = type.getDeclaredField("drawLock").apply { isAccessible = true }.get(renderer)
+                val context = type.getDeclaredField("context").apply { isAccessible = true }
+                val name = type.getMethod("getAdapterName").invoke(renderer) as String
+                Access(driver, renderer, lock, context, Adapter(name, layer.properties.adapterPriority.ordinal))
                     .also { access = it; failure = null }
             }
         } catch (error: Throwable) {
@@ -68,16 +70,20 @@ internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
     /** Skiko still records on the EDT. Capture can post to its conflated queue from the listener. */
     fun backdropWake(): BackdropWake? {
         if (java.lang.Boolean.getBoolean("spw.island.capture.edtRedraw")) return null
-        val redrawer = find()?.redrawer ?: return null
+        val driver = find()?.driver ?: return null
         return try {
-            val dispatcher = redrawer.javaClass.getDeclaredField("frameDispatcher").apply { isAccessible = true }
-                .get(redrawer)
+            val scheduler = driver.javaClass.getDeclaredField("scheduler").apply { isAccessible = true }.get(driver)
+            if (scheduler.javaClass.name != "org.jetbrains.skiko.renderer.SingleFrameScheduler") return null
+            val update = scheduler.javaClass.getDeclaredField("updateRequested").apply { isAccessible = true }
+                .get(scheduler) as AtomicBoolean
+            val dispatcher = scheduler.javaClass.getDeclaredField("frameDispatcher").apply { isAccessible = true }
+                .get(scheduler)
             val job = dispatcher.javaClass.getDeclaredField("job").apply { isAccessible = true }.get(dispatcher) as Job
             @Suppress("UNCHECKED_CAST")
             val channel = dispatcher.javaClass.getDeclaredField("frameChannel").apply { isAccessible = true }
                 .get(dispatcher) as SendChannel<Unit>
-            // scheduleFrame itself mutates EDT-owned state. Only the channel is shared across threads.
-            BackdropWake(job, channel)
+            // The scheduler records fresh content only when updateRequested is set before the frame arrives.
+            BackdropWake(job, channel, update)
         } catch (_: ReflectiveOperationException) {
             null
         } catch (_: RuntimeException) {
@@ -86,7 +92,7 @@ internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
     }
 
     /** Call only while holding this bridge's draw lock. */
-    val context: DirectContext? get() = find()?.let { it.context.get(it.handler) as? DirectContext }
+    val context: DirectContext? get() = find()?.let { it.context.get(it.renderer) as? DirectContext }
 
     fun <T> locked(block: () -> T): T {
         val lock = find()?.lock ?: access?.lock ?: return block()
@@ -97,7 +103,7 @@ internal class WindowsGpuTextureImport(private val layer: SkiaLayer) {
         val current = find() ?: error("Skiko Direct3D 导入接口不可用")
         return synchronized(current.lock) {
             // Stock Skiko creates its context on the first playback, after the first recording.
-            val context = current.context.get(current.handler) as? DirectContext ?: return@synchronized null
+            val context = current.context.get(current.renderer) as? DirectContext ?: return@synchronized null
             check(!context.isClosed) { "Skiko Direct3D 上下文已释放" }
             BackendRenderTarget.makeDirect3D(width, height, resource, 87, 1, 1).use { target ->
                 checkNotNull(Surface.makeFromBackendRenderTarget(context, target, SurfaceOrigin.TOP_LEFT,

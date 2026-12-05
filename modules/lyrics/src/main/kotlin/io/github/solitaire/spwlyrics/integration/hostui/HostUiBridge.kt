@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import com.moriafly.salt.ui.SaltTheme
+import com.moriafly.salt.ui.UnstableSaltUiApi
 import androidx.compose.ui.unit.dp
 import io.github.solitaire.spwlyrics.integration.composeui.DesktopGlyph
 import io.github.solitaire.spwlyrics.integration.composeui.DesktopIcon
@@ -20,8 +21,6 @@ internal class HostUiBridge(val targets: HostUiDiscovery.Targets, private val lo
     private val workspace: LyricsWorkspace) {
     private val caption = method(targets.captionControl())
     private val page = method(targets.page().target())
-    private val themeConfigs = method(targets.theme().configs())
-    private val themeDark = method(targets.theme().dark())
     private val navigate = method(targets.navigate())
     private val collapsePlayer = method(targets.collapsePlayer())
     private val stack = field(targets.backStack())
@@ -68,17 +67,15 @@ internal class HostUiBridge(val targets: HostUiDiscovery.Targets, private val lo
     }
 
     @Composable
-    fun isDarkTheme(): Boolean = themeDark.invoke(themeConfigs.invoke(null, currentComposer)) as Boolean
-
-    @Composable
     fun HostPage() {
         page.invoke(null, currentComposer, 0)
     }
 
     @Composable
+    @OptIn(UnstableSaltUiApi::class)
     fun Entry() {
         val icon: @Composable BoxScope.() -> Unit = {
-            DesktopIcon(DesktopGlyph.Lyrics, if (isDarkTheme()) Color.White else Color.Black,
+            DesktopIcon(DesktopGlyph.Lyrics, SaltTheme.colors.text,
                 Modifier.align(Alignment.Center).size(18.dp))
         }
         caption.invoke(null, openPage, "歌词管理", Modifier, true, null, 0f, icon, currentComposer, 0, 32)

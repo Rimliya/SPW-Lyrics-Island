@@ -23,7 +23,7 @@ internal class HostUiIntegration(private val workspace: LyricsWorkspace, private
                 val index = HostBytecodeIndex.read(host)
                 val targets = HostUiDiscovery.discover(index)
                 val bridge = HostUiBridge(targets, host.classLoader, workspace)
-                bridge to runCatching { HostPlayerMenu(HostPlayerMenuDiscovery.discover(index), host.classLoader, workspace) { bridge.isDarkTheme() } }
+                bridge to runCatching { HostPlayerMenu(HostPlayerMenuDiscovery.discover(index), host.classLoader, workspace) }
             }
             EventQueue.invokeLater {
                 if (stopped) return@invokeLater
