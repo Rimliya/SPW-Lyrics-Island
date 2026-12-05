@@ -8,7 +8,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**本分支为 1.11.0-test.1-BASS-GPU 测试版，要求 SPW 1.20.0 / Workshop API dev24 / Java 25。** 本轮移植宿主菜单和暂停时钟适配、汽水音乐搜索修复，以及翻译和罗马音分行输出。SPW 1.19 用户可继续使用下方的正式版。
+**本分支为 1.11.0-test.2-BASS-GPU 测试版，要求 SPW 1.20.0 / Workshop API dev24 / Java 25。** test.2 修复了在播放器中打开打轴频谱时的位图类加载冲突。SPW 1.19 用户可继续使用下方的正式版。
 
 **当前正式版为 v1.10.2-BASS-GPU。** 运行环境为 Windows x64、Salt Player for Windows 1.19.0 或更高版本、Workshop API dev23 和 Java 25。
 

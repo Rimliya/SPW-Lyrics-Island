@@ -33,9 +33,7 @@ internal data class SpectralWord(val cursor: TimingCursor, val text: String, val
 internal fun TimingSpectrumImage(data: TimingSpectrum, viewStart: Long, span: Long, words: List<SpectralWord>, selected: TimingCursor?,
     playing: Set<TimingCursor>, positionMs: Long?, duration: Long, seek: (Long) -> Unit, edit: (SpectralWord) -> Unit,
     pan: (Long) -> Unit, modifier: Modifier = Modifier) {
-    val bitmap = remember(data) { spectrumBitmap(data) }
-    val image = remember(bitmap) { bitmap.asComposeImageBitmap() }
-    DisposableEffect(bitmap) { onDispose { bitmap.close() } }
+    val image = remember(data) { spectrumBitmap(data) }
     val accent = SaltTheme.colors.highlight
     val secondary = SaltTheme.colors.subText
     val animatedStart by animateFloatAsState(viewStart.toFloat(), tween(70), label = "spectrum scroll")
