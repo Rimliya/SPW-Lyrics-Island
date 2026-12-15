@@ -9,6 +9,8 @@ import io.github.solitaire.spwlyrics.codec.TtmlVocalParts
 import io.github.solitaire.spwlyrics.domain.LyricVocalPart
 import io.github.solitaire.spwlyrics.storage.AudioMetadataSnapshot
 
+internal data class TimingDraft(val base: EditableLyrics, val lineEdits: Map<Int, EditableLyricLine>, val raw: String)
+
 internal data class MetadataEditorState(
     val loaded: AudioMetadataSnapshot? = null,
     val onlineImport: io.github.solitaire.spwlyrics.domain.OnlineMetadataImport? = null,

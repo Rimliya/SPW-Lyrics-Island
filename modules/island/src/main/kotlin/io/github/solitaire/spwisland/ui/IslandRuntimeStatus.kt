@@ -100,9 +100,10 @@ internal object IslandRuntimeStatus {
 
     private fun spectrum(s: IslandSettings, p: PlaybackSnapshot, fallback: Boolean, source: String): IslandStatusEntry = when {
         !s.showsSpectrum -> IslandStatusEntry("音频频谱", "未显示", "频谱布局为“无”，音频采集已停用。")
-        !s.enabled -> IslandStatusEntry("音频频谱", "已停用", "词岛关闭，音频采集已停用。")
+        !s.enabled && !s.spout.enabled -> IslandStatusEntry("音频频谱", "已停用", "桌面词岛和 Spout 输出均已关闭。")
         !p.playing -> IslandStatusEntry("音频频谱", "等待播放", "暂停时归零，播放后恢复。")
         s.lowPerformance -> IslandStatusEntry("音频频谱", "模拟频谱", "按播放位置生成动画。")
+        source == "实时频谱未启用" -> IslandStatusEntry("音频频谱", "等待显示", "内容隐藏时暂停采集，重新显示后恢复。")
         fallback -> IslandStatusEntry("音频频谱", "暂用模拟频谱",
             source.removeSuffix("（使用模拟频谱）").removeSuffix("（暂用模拟频谱）").ifBlank { "实时音频暂不可用。" } +
                 when {

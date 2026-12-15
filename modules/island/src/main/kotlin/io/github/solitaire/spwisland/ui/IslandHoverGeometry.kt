@@ -18,10 +18,11 @@ internal object IslandHoverGeometry {
         val w = (width - 1.0).coerceAtLeast(0.0)
         val h = (height - 1.0).coerceAtLeast(0.0)
         val notch = shape == IslandShape.NOTCH
-        val silhouette = if (reveal == 1.0) IslandGeometry.silhouette(width, height, shape, roundness, squircle)
+        val prewarm = reveal == 0.0 && pose.animating
+        val silhouette = if (reveal == 1.0 || prewarm) IslandGeometry.silhouette(width, height, shape, roundness, squircle)
             else if (notch) IslandNotchGeometry.silhouette(w, h, roundness, reveal)
             else revealShape(w, h, shape, roundness, squircle, reveal)
-        return Frame(silhouette, listOf(width, height, shape, roundness, squircle, reveal),
+        return Frame(silhouette, listOf(width, height, shape, roundness, squircle, reveal, prewarm),
             smooth(reveal / .08), smooth((reveal - .62) / .38),
             if (notch) (reveal - 1.0) * h * .35 else 0.0)
     }

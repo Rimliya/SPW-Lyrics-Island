@@ -16,6 +16,8 @@ import io.github.solitaire.spwlyrics.application.LyricsStartupRecovery
 import io.github.solitaire.spwlyrics.codec.TtmlCodec
 import io.github.solitaire.spwlyrics.codec.MetadataTimedLyricsReader
 import io.github.solitaire.spwlyrics.domain.LyricsFormat
+import io.github.solitaire.spwlyrics.domain.LyricsContentMode
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
 import io.github.solitaire.spwlyrics.domain.LyricsSimilarity
@@ -93,7 +95,10 @@ object PluginRuntime {
         settings = PluginSettings(WorkshopApi.manager.createConfigManager(), {
             coordinator?.selectionChanged()
             coordinator?.currentQuery()?.let { precache?.trackChanged(it, force = true) }
-        }, ::toastWarning)
+        }, ::toastWarning, onContentChanged = { selectionChanged ->
+            java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadDefaultContent() }
+            if (!selectionChanged) coordinator?.contentChanged()
+        })
         val http = ProviderHttpClient()
         val amll = AmllProvider(
             cacheDirectory.resolve("AMLL 索引"),
@@ -141,6 +146,7 @@ object PluginRuntime {
             refresh = { refreshBridge.reloadCurrentLyrics() },
         )
         installedCoordinator = LyricsLoadCoordinator(
+            defaultContentMode = { settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT },
             cache = cache,
             resolver = resolver,
             refreshBridge = refreshBridge,
@@ -217,8 +223,9 @@ object PluginRuntime {
                 checkNotNull(coordinator) { "歌词搜索尚未启用。" }.searchManual(query, keywords, source, onStatus)
             override fun preview(candidate: LyricsCandidate) = coordinator?.preview(candidate)
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
-            override fun apply(query: TrackQuery, candidate: LyricsCandidate) =
-                isCurrentTrack(query) && coordinator?.applyManual(query, candidate) == true
+            override fun defaultContent() = settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) =
+                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true
             override fun useLocal(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useLocal(query) == true
             override fun useAutomatic(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useAutomatic(query) == true
             override fun delay(query: TrackQuery) = delays.get(query)

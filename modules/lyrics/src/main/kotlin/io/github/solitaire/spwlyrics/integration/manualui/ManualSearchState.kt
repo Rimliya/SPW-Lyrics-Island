@@ -2,6 +2,8 @@ package io.github.solitaire.spwlyrics.integration.manualui
 
 import io.github.solitaire.spwlyrics.domain.CandidateScore
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
+import io.github.solitaire.spwlyrics.domain.LyricsPart
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
 import io.github.solitaire.spwlyrics.domain.LyricsSource
 import io.github.solitaire.spwlyrics.domain.TrackQuery
 import io.github.solitaire.spwlyrics.domain.ProviderSearchStatus
@@ -13,9 +15,11 @@ internal data class ManualSearchState(
     val keywords: String = "",
     val source: LyricsSource? = null,
     val sort: CandidateColumn = CandidateColumn.PREFERENCE,
+    val typeFilter: CandidateType = CandidateType.ALL,
     val candidates: List<CandidateScore> = emptyList(),
     val automatic: CandidateScore? = null,
     val applied: CandidateScore? = null,
+    val appliedContent: LyricsPlaybackContent = LyricsPlaybackContent(),
     val automaticDocument: LyricsDocument? = null,
     val matchingAutomatic: Boolean = false,
     val sourceStatuses: Map<LyricsSource, ProviderSearchStatus> = ProviderSearchStatus.unchecked(),
@@ -43,4 +47,7 @@ internal data class ManualSearchState(
     fun isAutomatic(row: CandidateScore): Boolean = automatic?.candidate?.let { sameCandidate(it, row.candidate) } == true
     fun isApplied(row: CandidateScore): Boolean = applied?.candidate?.let { sameCandidate(it, row.candidate) } == true
     val selectedIsApplied: Boolean get() = selected?.let(::isApplied) == true
+
+    fun appliedContentIn(available: Set<LyricsPart>): LyricsPlaybackContent? =
+        appliedContent.takeIf { selectedIsApplied }?.availableIn(available)
 }

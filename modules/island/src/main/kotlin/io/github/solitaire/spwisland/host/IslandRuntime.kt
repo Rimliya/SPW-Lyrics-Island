@@ -78,7 +78,7 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         } else ui?.start()
     }
     private fun createWindow(): IslandWindow = IslandWindow(external, settings, playbackActions(), ::report,
-        spectrum::levels, spectrum::usesSyntheticFallback, { spectrum.status }, menuActions)
+        spectrum::levels, spectrum::usesSyntheticFallback, { spectrum.status }, menuActions, spectrum::setEnabled)
 
     private fun playbackActions(): PlaybackActions = object : PlaybackActions {
         override fun previous() = safely("playback.previous") {
@@ -123,6 +123,7 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         val current = settings.read()
         // The Spout2 output is independent of desktop visibility and keeps its live spectrum.
         IslandLog.cadence(current.performance.diagnosticSampleIntervalNs)
+        if (!Platform.isLinux()) return // Windows capture follows each window frame.
         spectrum.setEnabled((current.enabled || current.spout.enabled) &&
             current.performance.spectrumMode == SpectrumMode.LIVE &&
             current.showsSpectrum && (!Platform.isLinux() || external.snapshot().playing))

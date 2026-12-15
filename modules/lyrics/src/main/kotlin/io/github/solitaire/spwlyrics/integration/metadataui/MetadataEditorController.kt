@@ -11,8 +11,7 @@ import io.github.solitaire.spwlyrics.codec.TtmlLyricRows
 import io.github.solitaire.spwlyrics.codec.LyricEditTime
 import io.github.solitaire.spwlyrics.codec.AudioArtworkImages
 import io.github.solitaire.spwlyrics.application.OnlineArtworkImport
-import io.github.solitaire.spwlyrics.codec.TimingWordPreparation
-import io.github.solitaire.spwlyrics.domain.TimingSplit
+import io.github.solitaire.spwlyrics.codec.TimingTextChange
 import io.github.solitaire.spwlyrics.domain.EditableLyricLine
 import io.github.solitaire.spwlyrics.domain.EditableLyrics
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
@@ -111,20 +110,37 @@ internal class MetadataEditorController(
         return true
     }
 
-    fun prepareTimingWords(mode: TimingSplit) {
+    fun transformTimingText(transform: (EditableLyrics) -> TimingTextChange, onApplied: (TimingDraft, TimingDraft) -> Unit) {
         val base = state.structured ?: return
-        if (closed || state.busy || state.validating || state.loaded == null) return
-        val edits = state.lineEdits
-        run({ TimingWordPreparation.prepare(TtmlEditCodec.openRaw(TtmlEditCodec.apply(base, edits)), mode) }, { result ->
-            if (result.prepared > 0) {
-                lyrics(result.raw)
-                state = state.copy(structured = TtmlEditCodec.openRaw(result.raw))
+        if (closed || state.busy || state.loaded == null) return
+        val before = TimingDraft(base, state.lineEdits, state.draft.lyrics)
+        run({
+            val current = if (before.lineEdits.isEmpty()) base else TtmlEditCodec.openRaw(TtmlEditCodec.apply(base, before.lineEdits))
+            val result = transform(current)
+            val updated = result.raw.takeIf { it != current.raw }?.let(TtmlEditCodec::openRaw)
+            updated to result.message
+        }, { (updated, message) ->
+            if (state.structured !== before.base || state.lineEdits !== before.lineEdits) {
+                state = state.copy(error = true, status = "歌词草稿已变化，请重试文本操作。")
+            } else if (updated != null) {
+                val after = TimingDraft(updated, emptyMap(), updated.raw)
+                if (restoreTimingDraft(after, message)) onApplied(before, after)
+            } else {
+                state = state.copy(status = message)
             }
-            state = state.copy(status = "已为 ${result.prepared} 行准备逐字内容；${result.skipped} 行含扩展标记，保留原样。已有逐字内容未重新分词。")
         })
     }
 
-    private fun stageLineEdits(updated: Map<Int, EditableLyricLine>) {
+    fun restoreTimingDraft(draft: TimingDraft, status: String? = null): Boolean {
+        if (closed || state.busy || state.loaded == null) return false
+        val text = if (draft.lineEdits.isEmpty()) draft.raw else state.draft.lyrics
+        state = state.copy(structured = draft.base, structuredError = null, lineEdits = emptyMap(),
+            draft = state.draft.copy(lyrics = text), status = status ?: state.status)
+        stageLineEdits(draft.lineEdits, status, draft.raw)
+        return true
+    }
+
+    private fun stageLineEdits(updated: Map<Int, EditableLyricLine>, status: String? = null, uneditedRaw: String? = null) {
         val base = state.structured ?: return
         val edits = (state.lineEdits + updated).filter { (id, line) -> line != base.lines.first { it.id == id } }
         previewTask?.cancel(false)
@@ -132,7 +148,7 @@ internal class MetadataEditorController(
         state = state.copy(lineEdits = edits, validating = true, previewError = null, error = false)
         previewTask = parser.schedule({
             val result = runCatching {
-                val raw = if (edits.isEmpty()) base.raw else TtmlEditCodec.apply(base, edits)
+                val raw = if (edits.isEmpty()) uneditedRaw ?: base.raw else TtmlEditCodec.apply(base, edits)
                 raw to runCatching { MetadataLyricsImport.preview(raw) }
             }
             EventQueue.invokeLater {

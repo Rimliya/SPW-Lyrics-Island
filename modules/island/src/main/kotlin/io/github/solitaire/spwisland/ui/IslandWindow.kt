@@ -33,7 +33,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                    private val spectrum: () -> FloatArray = { FloatArray(4) },
                    private val spectrumFallback: () -> Boolean = { false },
                    private val spectrumStatus: () -> String = { "" },
-                   private val menuActions: IslandMenuActions? = null) : AutoCloseable {
+                   private val menuActions: IslandMenuActions? = null,
+                   setSpectrumEnabled: (Boolean) -> Unit = {}) : AutoCloseable {
+    private val spectrumCapture = WindowSpectrumCapture(setSpectrumEnabled)
     companion object {
         private const val HOVER_MARGIN = 18
         private const val STARTUP_RECOVERY_WINDOW_NS = 30_000_000_000L
@@ -72,6 +74,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         }.onFailure(report).getOrNull()
     } else null
     private val renderer = IslandGpuRenderer(window, surface, report)
+    private val activeLyrics = ActiveLyrics()
     private val hoverVisibility = IslandHoverVisibility()
     private val expandedMotion = IslandExpandedMotion()
     private val native = WindowsOverlay()
@@ -249,6 +252,8 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             hoverVisibility.shouldRender(showContent, window.isVisible, performance.animateLayout)
         renderer.suppressInput(!showContent)
         globalPointer?.setEnabled(clickThrough && settings.autoHideOnHover && visible && showContent)
+        spectrumCapture.update(settings, snap.playing,
+            if (visible && showContent) surface.hoverPose else IslandHoverMotion.Pose.HIDDEN, now)
         val levels = if (!snap.playing || !settings.showsSpectrum) FloatArray(4)
             else when (performance.spectrumMode) {
                 SpectrumMode.LIVE -> if (spectrumFallback()) SyntheticSpectrum.levels(snap.positionMs) else spectrum()
@@ -304,6 +309,11 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             if (clickThrough && settings.autoHideOnHover) globalPointer.location() else null
         }
             else IslandLog.attempt("IslandWindow", "tick.attempt3") { MouseInfo.getPointerInfo()?.location }.getOrNull()
+        if (showContent && hoverVisibility.canIdle(clickThrough && settings.autoHideOnHover, mouse)) {
+            // OBS was serviced before the visibility check. Keep polling for pointer exit.
+            frameInterval = performance.hiddenPointerIntervalNs
+            return
+        }
         val overIsland = mouse != null && IslandGeometry.silhouette(panel.width, panel.height, settings.shape,
             settings.cornerRoundness, settings.squircle)
             .contains((mouse.x - window.x - panel.x).toDouble(), (mouse.y - window.y - panel.y).toDouble())
@@ -318,7 +328,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         }
         panel.expanded = !paused && surface.hoverPose.fullyShown && !controlsBlocked && !clickThrough &&
             (dragging || panel.progress.dragging || hoverActive)
-        val visibleLines = ActiveLyrics.select(snap, settings.experimentalMultiLine)
+        val visibleLines = activeLyrics.select(snap, settings.experimentalMultiLine)
         if (visibleLines != lastLines || snap.track != previousSnapshot?.track) {
             panel.outgoing = previousSnapshot?.takeIf { it.track == snap.track }
             panel.transition = 0.0; lastLines = visibleLines
@@ -581,6 +591,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     override fun close() {
         if (closed) return
         closed = true
+        spectrumCapture.stop()
         fun release(name: String, action: () -> Unit) {
             try { action() } catch (error: Throwable) { IslandLog.failure("window", "release.$name.failed", error) }
         }

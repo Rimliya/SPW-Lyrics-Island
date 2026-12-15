@@ -8,7 +8,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**本分支为 1.11.0-test.2-BASS-GPU 测试版，要求 SPW 1.20.0 / Workshop API dev24 / Java 25。** test.2 修复了在播放器中打开打轴频谱时的位图类加载冲突。SPW 1.19 用户可继续使用下方的正式版。
+**本分支为 1.11.0-test.3-BASS-GPU 测试版，要求 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。** 支持按类型筛选歌词、单曲选择正文 / 翻译 / 音译、重新分词和文本格式化，保留 test.2 频谱修复。详见[本次上游审阅和测试说明](docs/upstream-review-20261216.md)。
 
 **当前正式版为 v1.10.2-BASS-GPU。** 运行环境为 Windows x64、Salt Player for Windows 1.19.0 或更高版本、Workshop API dev23 和 Java 25。
 
@@ -67,9 +67,9 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 | 模块 | 来源 | 记录版本 | 提交 |
 | --- | --- | --- | --- |
-| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + selected through `5b20380` |
-| `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd` |
-| `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` selected |
+| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `2d0910f`（歌词索引、悬停、频谱、玻璃） |
+| `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd`；另选至 `04fe71f`（内容选择、打轴、SMB） |
+| `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` + 已选至 `50af8ec`（音频、标签读写） |
 
 插件作者为 **solitaire + 大肥鱼**。感谢原作者 GaBoron 以及标签工作台的 univers629 / salt-workshop contributors。
 

@@ -27,6 +27,17 @@ class ManualCandidatePresentationTest {
         assertEquals(listOf(high, low), CandidateColumn.SCORE.rows(listOf(low, high), null, null))
     }
 
+    @Test
+    fun typeFilterClassifiesResultsWithoutChangingRanking() {
+        val unknown = score("pending", .8)
+        val karaoke = unknown.copy(candidate = unknown.candidate.copy(
+            qualityHint = io.github.solitaire.spwlyrics.domain.LyricsQuality.KARAOKE_SYNCED))
+        val rows = listOf(unknown, karaoke)
+        assertEquals(rows, rows.filter(CandidateType.ALL::matches))
+        assertEquals(listOf(unknown), rows.filter(CandidateType.UNKNOWN::matches))
+        assertEquals(listOf(karaoke), rows.filter(CandidateType.KARAOKE::matches))
+    }
+
     private fun score(id: String, value: Double) = CandidateScore(
         candidate = LyricsCandidate(
             source = LyricsSource.QQ,

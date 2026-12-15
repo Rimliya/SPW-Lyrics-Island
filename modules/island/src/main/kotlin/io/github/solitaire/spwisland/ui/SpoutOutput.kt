@@ -25,6 +25,7 @@ internal class SpoutAdvance(val scene: IslandGpuFrame, val scale: Double, val pi
 
 /** Event-thread presentation state: offscreen panel, animation and the Java2D compatibility raster. */
 internal class SpoutPresentation(report: (Throwable) -> Unit = {}) : AutoCloseable {
+    private val activeLyrics = ActiveLyrics()
     private val panel = IslandPanel(object : PlaybackActions {
         override fun previous() {}; override fun toggle() {}; override fun next() {}
     }, report).apply {
@@ -43,7 +44,7 @@ internal class SpoutPresentation(report: (Throwable) -> Unit = {}) : AutoCloseab
         check(SwingUtilities.isEventDispatchThread())
         val output = settings.spout
         panel.settings = settings; panel.snapshot = snapshot
-        val lines = ActiveLyrics.select(snapshot, settings.experimentalMultiLine)
+        val lines = activeLyrics.select(snapshot, settings.experimentalMultiLine)
         if (lines != lastLines || snapshot.track != lastSnapshot?.track) {
             panel.outgoing = lastSnapshot?.takeIf { it.track == snapshot.track }
             panel.transition = 0.0; lastLines = lines

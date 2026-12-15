@@ -14,17 +14,21 @@ class PluginSettings(
     private val manager: ConfigManager,
     private val onSelectionChanged: () -> Unit = {},
     private val notify: (String) -> Unit = {},
+    private val onContentChanged: (selectionChanged: Boolean) -> Unit = {},
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
     private val replacementPolicy = AtomicReference(readPolicy(initialConfig))
     private val similarityLevel = AtomicReference(readSimilarity(initialConfig))
     private val prefetchNext = AtomicReference(readPrefetch(initialConfig))
+    private val contentMode = AtomicReference(readContentMode(initialConfig))
     private val selection = AtomicReference(readSelection(initialConfig).getOrDefault(LyricsPreferences()))
     private val shareKey = AtomicReference(initialConfig.get("lrcshare_api_key", "").trim())
     private var invalidInput: String? = null
     private val listener = Consumer<ConfigHelper> {
         // SPW saves settings through a separate helper; the callback can still hold cached values.
         if (!it.reload()) return@Consumer
+        val nextContent = readContentMode(it)
+        val contentChanged = contentMode.getAndSet(nextContent) != nextContent
         val nextPolicy = readPolicy(it)
         val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
         val nextSimilarity = readSimilarity(it)
@@ -36,7 +40,9 @@ class PluginSettings(
         if (invalid != null && invalid != invalidInput) notify("排序未生效，已保留上一次有效设置。$invalid")
         invalidInput = invalid
         val key = it.get("lrcshare_api_key", "").trim()
-        if (shareKey.getAndSet(key) != key || changed || policyChanged || similarityChanged) onSelectionChanged()
+        val selectionChanged = shareKey.getAndSet(key) != key || changed || policyChanged || similarityChanged
+        if (selectionChanged) onSelectionChanged()
+        if (contentChanged) onContentChanged(selectionChanged)
     }
 
     init {
@@ -47,6 +53,10 @@ class PluginSettings(
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
     fun lyricsPreferences(): LyricsPreferences = selection.get()
     fun lrcShareApiKey(): String = shareKey.get()
+    fun defaultLyricsContent(): LyricsContentMode = contentMode.get()
+    private fun readContentMode(config: ConfigHelper): LyricsContentMode =
+        LyricsContentMode.fromConfigValue(config.get("default_lyrics_content", LyricsContentMode.DEFAULT.configValue))
+
     fun similarityLevel(): LyricsSimilarity.Level = similarityLevel.get()
     fun prefetchNextTrack(): Boolean = prefetchNext.get()
 

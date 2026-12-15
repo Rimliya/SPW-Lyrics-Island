@@ -31,7 +31,7 @@ fun main() {
             framePanel.settings = settings
             framePanel.snapshot = snap
             framePanel.setSize(560, 120)
-            framePanel.prepareLyrics(ActiveLyrics.select(snap, experimental = false))
+            framePanel.prepareLyrics(ActiveLyrics().select(snap, experimental = false))
             framePanel.updateSpectrum(levels, .1)
             framePanel.doLayout()
             val frozen = framePanel.gpuFrame(IslandHoverMotion.Pose.SHOWN, surfaceX = 12, surfaceY = 34)

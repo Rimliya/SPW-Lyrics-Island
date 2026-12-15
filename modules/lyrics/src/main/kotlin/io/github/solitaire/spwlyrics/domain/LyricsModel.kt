@@ -49,6 +49,7 @@ data class LyricsDocument(
     val lines: List<LyricLine>,
     val metadata: Map<String, List<String>> = emptyMap(),
     val rawTtml: String? = null,
+    val romanizationFirst: Boolean = false,
 ) {
     /** Computed once for this immutable local document, outside the per-frame rendering path. */
     internal val referenceFingerprint: String by lazy {

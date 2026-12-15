@@ -2,6 +2,8 @@ package io.github.solitaire.spwlyrics.integration.manualui
 
 import io.github.solitaire.spwlyrics.application.ResolvedLyrics
 import io.github.solitaire.spwlyrics.domain.CandidateScore
+import io.github.solitaire.spwlyrics.domain.LyricsContentMode
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsSource
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
@@ -15,12 +17,13 @@ internal interface ManualSearchOperations {
     fun saveCandidateSort(value: String): Boolean = true
     fun searchSource(): String? = null
     fun saveSearchSource(value: String?): Boolean = true
-    fun applied(query: TrackQuery): LyricsCandidate?
+    fun applied(query: TrackQuery): io.github.solitaire.spwlyrics.application.ManualLyricsSelection?
+    fun defaultContent(): LyricsContentMode = LyricsContentMode.DEFAULT
     fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
         onStatus: (ProviderSearchStatus) -> Unit): List<CandidateScore>
     fun preview(candidate: LyricsCandidate): ResolvedLyrics?
     fun automatic(query: TrackQuery): ResolvedLyrics?
-    fun apply(query: TrackQuery, candidate: LyricsCandidate): Boolean
+    fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent): Boolean
     fun useLocal(query: TrackQuery): Boolean
     fun useAutomatic(query: TrackQuery): Boolean
     fun delay(query: TrackQuery): Int

@@ -1,15 +1,19 @@
 package io.github.solitaire.spwlyrics.application
 
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
+import io.github.solitaire.spwlyrics.domain.LyricsContentMode
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
 import io.github.solitaire.spwlyrics.domain.LyricsSimilarity
 import io.github.solitaire.spwlyrics.domain.InstrumentalLyrics
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
 import io.github.solitaire.spwlyrics.domain.TrackQuery
+import io.github.solitaire.spwlyrics.domain.availableParts
 import io.github.solitaire.spwlyrics.storage.CachedLyrics
 import io.github.solitaire.spwlyrics.storage.LyricsCache
 import io.github.solitaire.spwlyrics.storage.ManualOverride
 import io.github.solitaire.spwlyrics.storage.LyricsDelaySettings
 import io.github.solitaire.spwlyrics.codec.SpwLyricsEncoder
+import io.github.solitaire.spwlyrics.codec.selectParts
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -20,6 +24,8 @@ import java.util.concurrent.atomic.AtomicReference
 interface LyricsRefreshBridge {
     fun reloadCurrentLyrics(): Boolean
 }
+
+internal data class ManualLyricsSelection(val candidate: LyricsCandidate, val content: LyricsPlaybackContent = LyricsPlaybackContent())
 
 class LyricsLoadCoordinator(
     private val cache: LyricsCache,
@@ -33,6 +39,7 @@ class LyricsLoadCoordinator(
     private val output: LyricsOutputRouter? = null,
     private val prepareQuery: (TrackQuery) -> TrackQuery = { it },
     private val referenceLyrics: ((TrackQuery) -> LyricsDocument?)? = null,
+    private val defaultContentMode: () -> LyricsContentMode = { LyricsContentMode.DEFAULT },
     private val similarityLevel: () -> LyricsSimilarity.Level = { LyricsSimilarity.Level.STANDARD },
 ) : AutoCloseable {
     private val refreshRetrier = LyricsRefreshRetrier(refreshBridge, notify)
@@ -42,6 +49,7 @@ class LyricsLoadCoordinator(
     private val qualityUpgradeAttempts = BackgroundAttemptGate(QUALITY_UPGRADE_RETRY_SECONDS)
     private val notifiedFailures = ConcurrentHashMap.newKeySet<String>()
     private val selectionLock = Any()
+    private var playbackRendering: PlaybackRendering? = null
     private var selectionRevision = 0L
     @Volatile private var closed = false
     private val renderCacheLock = Any()
@@ -52,12 +60,13 @@ class LyricsLoadCoordinator(
     fun currentQuery(): TrackQuery? = current.get()
 
     /** Restores the applied identity and its cached preview without another provider request. */
-    fun manualSelection(query: TrackQuery): LyricsCandidate? {
-        val candidate = cache.getSelection(query)?.takeUnless { it.local }?.candidate ?: return null
+    internal fun manualSelection(query: TrackQuery): ManualLyricsSelection? {
+        val selection = cache.getSelection(query)?.takeUnless { it.local } ?: return null
+        val candidate = selection.candidate ?: return null
         cache.getLyrics(query)?.takeIf { cached ->
             cached.candidate?.let { it.source == candidate.source && it.remoteId == candidate.remoteId } == true
         }?.let { resolver.rememberManual(ResolvedLyrics(candidate, it.document, it.selectionKey)) }
-        return candidate
+        return ManualLyricsSelection(candidate, selection.content)
     }
 
     fun selectionChanged() {
@@ -67,6 +76,11 @@ class LyricsLoadCoordinator(
             output?.withdraw(query)
             refreshOrNotify(query)
         }
+    }
+
+    fun contentChanged() {
+        if (closed) return
+        current.get()?.takeUnless(::automaticWasSuperseded)?.let(::refreshOrNotify)
     }
 
     fun onLoad(
@@ -110,14 +124,15 @@ class LyricsLoadCoordinator(
             if (override?.local == true) return@synchronized followHost(query)
             val automaticLoadAllowed = replacementPolicy.allowsAutomaticLoad(phase)
             if (override?.candidate == null && !automaticLoadAllowed) return@synchronized followHost(query)
-            validatedCache(query, manual = override?.candidate != null)?.let { cached ->
+            validatedCache(query, manual = override?.candidate != null)?.takeIf { usableCache(it, override?.candidate) }?.let { cached ->
                 notifiedFailures.remove(query.key)
                 if (override?.candidate == null && !tasks.contains(query.key)) {
                     startQualityUpgradeIfNeeded(query, resolvedFromCache(query, cached))
                 }
-                return@synchronized render(query, cached.document, cached.encoded)
+                val playback = playbackLyrics(cached, override?.takeIf { it.candidate != null }?.content ?: defaultContentMode().content)
+                return@synchronized render(query, playback.document, playback.encoded)
             }
-            startLoad(query, override?.candidate)
+            startLoad(query, override?.takeIf { it.candidate != null })
             // Delivery takes the same lock, so a fast result follows this initial handback.
             followHost(query)
         }
@@ -130,8 +145,11 @@ class LyricsLoadCoordinator(
         if (override?.local == true) return null
         if (override?.candidate == null && hasLocalLyrics) return null
         if (override == null && InstrumentalLyrics.isInstrumentalTitle(query.title)) return null
-        if (validatedCache(query, manual = override?.candidate != null, reference = reference ?: referenceFor(query)) != null) return null
-        return startLoad(query, override?.candidate, background = true, reference = reference ?: referenceFor(query))
+        val manual = override?.takeIf { it.candidate != null }
+        val baseline = if (manual == null) reference ?: referenceFor(query) else null
+        if (validatedCache(query, manual = manual != null, reference = baseline)
+            ?.let { usableCache(it, manual?.candidate) } == true) return null
+        return startLoad(query, manual, background = true, reference = baseline)
     }
 
     fun searchManual(query: TrackQuery, keywords: String, source: io.github.solitaire.spwlyrics.domain.LyricsSource?,
@@ -142,7 +160,6 @@ class LyricsLoadCoordinator(
 
     /** Resolves the automatic choice without applying it or replacing a manual selection. */
     fun previewAutomatic(query: TrackQuery): ResolvedLyrics? {
-        val selectionKey = resolver.selectionKey()
         val reference = referenceFor(query)
         val level = similarityLevel()
         val cached = validatedCache(query, reference = reference)
@@ -151,22 +168,27 @@ class LyricsLoadCoordinator(
         return resolved?.takeIf { it.selectionKey == resolver.selectionKey() }?.also(resolver::rememberManual)
     }
 
-    fun applyManual(query: TrackQuery, candidate: LyricsCandidate): Boolean {
+    internal fun applyManual(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent): Boolean {
         val expectedRevision = synchronized(selectionLock) {
             if (closed || !isCurrent(query)) return false
             ++selectionRevision
         }
         tasks.cancel(upgradeKey(query))
         val resolved = resolver.fetchManual(candidate) ?: return false
+        val available = resolved.document.availableParts()
+        require(content.parts.any { it in available }) { "所选内容在这份歌词中不可用。" }
         val cached = resolver.toCache(resolved)
+        val rendering = preparePlaybackRendering(cached, content)
         synchronized(selectionLock) {
             if (closed || !isCurrent(query) || selectionRevision != expectedRevision) return false
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate))
+            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate,
+                parts = content.parts, romanizationFirst = content.romanizationFirst))
             cache.clearSavedLyrics(query)
             cache.putLyrics(query, cached)
-            offer(query, resolved.document)
+            playbackRendering = rendering
+            offer(query, rendering.playback.document)
             notifiedFailures.remove(query.key)
             refreshOrNotify(query)
         }
@@ -252,13 +274,8 @@ class LyricsLoadCoordinator(
         return null
     }
 
-
-    private fun startLoad(
-        query: TrackQuery,
-        manual: LyricsCandidate?,
-        background: Boolean = false,
-        reference: LyricsDocument? = referenceFor(query),
-    ): Future<*> {
+    private fun startLoad(query: TrackQuery, manual: ManualOverride?, background: Boolean = false,
+                          reference: LyricsDocument? = if (manual == null) referenceFor(query) else null): Future<*> {
         val level = similarityLevel()
         val context = io.github.solitaire.spwlyrics.storage.LyricsCacheValidation.current(reference, level)
         return tasks.start(query.key, background, context = context) { isActive ->
@@ -281,15 +298,19 @@ class LyricsLoadCoordinator(
                         else recordAutomaticFailure(query)
                     }
                 } else {
-                    val fetched = resolver.fetchManual(manual) ?: return@start
+                    val fetched = resolver.fetchManual(checkNotNull(manual.candidate)) ?: return@start
+                    val available = fetched.document.availableParts()
+                    if (manual.parts.none { it in available }) return@start
                     val cached = resolver.toCache(fetched)
+                    val rendering = preparePlaybackRendering(cached, manual.content)
                     synchronized(selectionLock) {
-                        if (!isActive() || cache.getSelection(query)?.candidate != manual) return@start
+                        if (!isActive() || cache.getSelection(query) != manual) return@start
                         if (query.isExternalPlayback && !isCurrent(query)) return@start
                         cache.putLyrics(query, cached)
                         notifiedFailures.remove(query.key)
                         if (current.get()?.key == query.key) {
-                            offer(query, fetched.document)
+                            playbackRendering = rendering
+                            offer(query, rendering.playback.document)
                             refreshOrNotify(query)
                         }
                     }
@@ -302,6 +323,27 @@ class LyricsLoadCoordinator(
         }
     }
 
+    private fun CachedLyrics.matches(candidate: LyricsCandidate): Boolean =
+        this.candidate?.let { it.source == candidate.source && it.remoteId == candidate.remoteId } == true
+
+    private fun usableCache(cached: CachedLyrics, manual: LyricsCandidate?): Boolean =
+        // Older manual cache records lacked a candidate. Never substitute a known different song.
+        manual == null || cached.candidate == null || cached.matches(manual)
+
+    private data class PlaybackRendering(val original: CachedLyrics, val content: LyricsPlaybackContent, val playback: CachedLyrics)
+
+    private fun preparePlaybackRendering(cached: CachedLyrics, content: LyricsPlaybackContent): PlaybackRendering {
+        val selected = cached.document.selectParts(content.parts, content.romanizationFirst)
+        val playback = if (selected === cached.document) cached
+            else cached.copy(document = selected, encoded = SpwLyricsEncoder.encode(selected))
+        return PlaybackRendering(cached, content, playback)
+    }
+
+    // Disk and the inspector keep the complete candidate so a partial application can be edited later.
+    private fun playbackLyrics(cached: CachedLyrics, content: LyricsPlaybackContent): CachedLyrics =
+        (playbackRendering?.takeIf { it.original === cached && it.content == content }
+            ?: preparePlaybackRendering(cached, content).also { playbackRendering = it }).playback
+
     private fun applyAutomaticResult(query: TrackQuery, result: ResolvedLyrics, isActive: () -> Boolean) = synchronized(selectionLock) {
         if (closed || !isActive()) return@synchronized
         if (query.isExternalPlayback && !isCurrent(query)) return@synchronized
@@ -312,10 +354,11 @@ class LyricsLoadCoordinator(
         val cached = validatedCache(query, reference = reference)
         if (cached != null && !resolver.canReplace(cached.document, result.document)) return@synchronized
         if (cached?.document == result.document) return@synchronized
-        cache.putLyrics(query, resolver.toCache(result))
+        val resolved = resolver.toCache(result)
+        cache.putLyrics(query, resolved)
         notifiedFailures.remove(query.key)
         if (current.get()?.key == query.key) {
-            offer(query, result.document)
+            offer(query, playbackLyrics(resolved, defaultContentMode().content).document)
             refreshOrNotify(query)
         }
     }
@@ -420,6 +463,7 @@ class LyricsLoadCoordinator(
         synchronized(selectionLock) {
             closed = true
             current.set(null)
+            playbackRendering = null
         }
         localLyrics.set(null)
         synchronized(renderCacheLock) {

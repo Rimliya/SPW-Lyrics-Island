@@ -93,4 +93,4 @@ Skiko 的 Windows 原生绘制库及 ICU 数据使用的第三方许可集中在
 
 `QqDesLike.kt` 将 Lyricify Lyrics Helper 的 QRC 解密例程改写为 Kotlin，Copyright 2023 XY Wang, WXRIW，采用 Apache-2.0。[对应源码](https://github.com/WXRIW/Lyricify-Lyrics-Helper/blob/3f4eeff7baf1b744c506a2456996b4a0e0307849/Lyricify.Lyrics.Helper/Decrypter/Qrc/DESHelper.cs)
 
-英文打轴使用 hyphen 1.14.1 的美式英语断词模式，Copyright 2026 Yevhen Tiurin，采用 ISC 许可。安装包中的数据为 `classes/hyphen/en-us.json.gz`，许可原文为 `classes/licenses/hyphen-1.14.1.txt`。[上游数据](https://www.npmjs.com/package/hyphen/v/1.14.1)
+英文打轴词表 `classes/syllables/en-us.txt.gz` 来自 SPW Lyrics 的离线生成脚本 `modules/lyrics/gradle/generate-english-syllables.py`。音节数使用 [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690) 核对，附 [CMU 许可](licenses/cmudict.txt)。拼写边界来自 Grady Ward 的 [Moby Hyphenation List](https://www.gutenberg.org/ebooks/3204)，脚本使用[固定版本](https://github.com/Hyneman/moby-project/tree/672f6bdca054c42d375f065ffee87e8ceba0c242/moby/mhyph)。

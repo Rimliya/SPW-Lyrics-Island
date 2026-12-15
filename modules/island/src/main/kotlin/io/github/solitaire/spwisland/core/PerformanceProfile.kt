@@ -9,6 +9,8 @@ enum class PerformanceProfile(
     val animateLayout: Boolean,
     val detailedKaraoke: Boolean,
     val renderBackgroundProgress: Boolean,
+    val hiddenPointerIntervalNs: Long,
+    val lyricLookAhead: Int,
     val spectrumMode: SpectrumMode,
     val screenCheckIntervalNs: Long,
     val topmostCheckIntervalNs: Long,
@@ -20,7 +22,7 @@ enum class PerformanceProfile(
     val diagnosticSampleIntervalNs: Long,
     val diagnosticStallTimeoutNs: Long
 ) {
-    STANDARD(120, true, true, true, SpectrumMode.LIVE,
+    STANDARD(120, true, true, true, 25_000_000L, 3, SpectrumMode.LIVE,
         screenCheckIntervalNs = 400_000_000L,
         topmostCheckIntervalNs = 100_000_000L,
         topmostRefreshIntervalNs = 1_000_000_000L,
@@ -30,7 +32,7 @@ enum class PerformanceProfile(
         externalPlaybackIntervalMs = 500L,
         diagnosticSampleIntervalNs = 1_000_000_000L,
         diagnosticStallTimeoutNs = 5_000_000_000L),
-    LOW(15, false, false, false, SpectrumMode.SYNTHETIC,
+    LOW(15, false, false, false, 66_666_667L, 1, SpectrumMode.SYNTHETIC,
         screenCheckIntervalNs = 1_500_000_000L,
         topmostCheckIntervalNs = 500_000_000L,
         topmostRefreshIntervalNs = 5_000_000_000L,

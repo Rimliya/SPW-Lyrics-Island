@@ -21,7 +21,7 @@ class ManualSearchCancellationTest {
         val secondPreview = CountDownLatch(1)
         val operations = object : ManualSearchOperations {
             override fun currentQuery() = query
-            override fun applied(query: TrackQuery): LyricsCandidate? = null
+            override fun applied(query: TrackQuery) = null
             override fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
                                 onStatus: (ProviderSearchStatus) -> Unit): List<CandidateScore> {
                 if (keywords == "first") {
@@ -45,7 +45,7 @@ class ManualSearchCancellationTest {
             }
             override fun automatic(query: TrackQuery): ResolvedLyrics? = null
             override fun delay(query: TrackQuery) = 0
-            override fun apply(query: TrackQuery, candidate: LyricsCandidate) = error("unexpected write")
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent) = error("unexpected write")
             override fun useLocal(query: TrackQuery) = error("unexpected write")
             override fun useAutomatic(query: TrackQuery) = error("unexpected write")
             override fun setDelay(query: TrackQuery, delayMs: Int) = error("unexpected write")

@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.solitaire.spwlyrics.domain.CandidateScore
+import io.github.solitaire.spwlyrics.domain.LyricsPart
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
+import io.github.solitaire.spwlyrics.domain.availableParts
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsSource
 import io.github.solitaire.spwlyrics.domain.MatchEngine
@@ -63,7 +66,8 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             state = state.copy(
                 query = loaded?.first, keywords = loaded?.first?.title.orEmpty(),
                 delayText = (loaded?.second ?: 0).toString(), savedDelay = loaded?.second ?: 0,
-                applied = loaded?.third?.let { MatchEngine.score(loaded.first, it) },
+                applied = loaded?.third?.let { MatchEngine.score(loaded.first, it.candidate) },
+                appliedContent = loaded?.third?.content ?: LyricsPlaybackContent(),
                 readingTrack = false, status = if (loaded == null) "请先播放歌曲，再点击“刷新歌曲”。" else "正在搜索…",
             )
             if (loaded != null) search()
@@ -86,6 +90,15 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         state = state.copy(sort = value)
         runCatching { check(operations.saveCandidateSort(value.name)) { "排序已切换，但未能记住本次选择，请检查本地数据目录权限。" } }
             .onFailure(::reportFailure)
+    }
+
+    fun typeFilter(value: CandidateType) {
+        if (closed || state.mutating || value == state.typeFilter) return
+        if (state.selected?.let(value::matches) == false) {
+            cancelPreview()
+            state = state.copy(selected = null, document = null, lyricsMetadata = emptyMap(), previewing = false)
+        }
+        state = state.copy(typeFilter = value)
     }
 
     private fun cancelPreview() {
@@ -144,7 +157,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
                 // Late provider results update the list without interrupting selection or preview.
                 state = state.copy(candidates = rows, searching = false, searched = true,
                     status = if (state.searching) "" else state.status)
-                if (state.selected == null) state.applied?.let(::select)
+                if (state.selected == null) state.applied?.takeIf(state.typeFilter::matches)?.let(::select)
                 if (refreshPending) {
                     refreshPending = false
                     loadResults()
@@ -193,21 +206,34 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
                 ?.let { Triple(it, TtmlVocalParts.mainAgent(it), LyricsMetadataReader.read(it)) }
         }, { resolved ->
             val inspected = row.copy(candidate = row.candidate.copy(qualityHint = resolved?.first?.quality))
-            state = state.copy(selected = inspected, candidates = state.candidates.map { if (sameCandidate(it.candidate, row.candidate)) inspected else it },
-                document = resolved?.first, lyricsMetadata = resolved?.third.orEmpty(),
+            val visible = state.typeFilter.matches(inspected)
+            state = state.copy(selected = inspected.takeIf { visible },
+                candidates = state.candidates.map { if (sameCandidate(it.candidate, row.candidate)) inspected else it },
+                applied = if (state.isApplied(row)) inspected else state.applied,
+                document = resolved?.first?.takeIf { visible }, lyricsMetadata = resolved?.third?.takeIf { visible }.orEmpty(),
                 previewMainAgent = resolved?.second ?: "v1", previewing = false,
                 status = if (resolved == null && row.candidate.source.hasLyrics) "歌词读取失败，点击此项可重试，或选择其他候选。" else "",
                 error = resolved == null && row.candidate.source.hasLyrics)
         }, { state = state.copy(previewing = false); reportFailure(it) })
     }
 
-    fun apply() {
+    var defaultContent by mutableStateOf(operations.defaultContent().content)
+        private set
+
+    fun reloadDefaultContent() {
+        if (!closed) defaultContent = operations.defaultContent().content
+    }
+
+    fun apply(parts: Set<LyricsPart> = defaultContent.parts) {
         val query = state.query ?: return
         val selected = state.selected ?: return
         val candidate = selected.candidate
-        if (!candidate.source.hasLyrics || state.document == null || state.busy || state.selectedIsApplied) return
-        mutate("歌词已应用并保存为当前歌曲的手动选择。", action = { operations.apply(query, candidate) }) {
-            state = state.copy(applied = selected)
+        if (!candidate.source.hasLyrics || !state.canMutate) return
+        val available = state.document?.availableParts() ?: return
+        val content = defaultContent.copy(parts = parts.toSet()).availableIn(available)
+        if (content.parts.isEmpty() || content == state.appliedContentIn(available)) return
+        mutate("歌词已应用并保存为当前歌曲的手动选择。", action = { operations.apply(query, candidate, content) }) {
+            state = state.copy(applied = selected, appliedContent = content)
         }
     }
 

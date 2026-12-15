@@ -4,6 +4,8 @@ import io.github.solitaire.spwlyrics.codec.SpwLyricsEncoder
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
 import io.github.solitaire.spwlyrics.domain.LyricsFormat
+import io.github.solitaire.spwlyrics.domain.LyricsPart
+import io.github.solitaire.spwlyrics.domain.LyricsPlaybackContent
 import io.github.solitaire.spwlyrics.domain.LyricsSource
 import io.github.solitaire.spwlyrics.domain.TrackQuery
 import java.nio.charset.StandardCharsets
@@ -39,7 +41,11 @@ data class ManualOverride(
     val candidate: LyricsCandidate? = null,
     val modelVersion: Int = MANUAL_OVERRIDE_MODEL_VERSION,
     val embedded: Boolean = false,
-)
+    val parts: Set<LyricsPart> = LyricsPart.ALL,
+    val romanizationFirst: Boolean = false,
+) {
+    internal val content get() = LyricsPlaybackContent(parts, romanizationFirst)
+}
 
 const val LYRICS_CACHE_MODEL_VERSION = 6
 const val MANUAL_OVERRIDE_MODEL_VERSION = 2

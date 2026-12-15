@@ -34,17 +34,20 @@ internal fun ManualSearchToolbar(controller: ManualSearchController, searchFocus
                     DesktopField(state.keywords, controller::keywords, input.focusRequester(searchFocus),
                         placeholder = "歌曲、歌手或专辑", enabled = !state.readingTrack && !state.mutating,
                         onEnter = controller::search, glyph = DesktopGlyph.Search)
+                    io.github.solitaire.spwlyrics.integration.workspace.LyricsMenu(state.typeFilter.title,
+                        CandidateType.entries, state.typeFilter, { it.title }, controller::typeFilter,
+                        enabled = !state.readingTrack && !state.mutating)
                     ManualSourceFilter(state.source, controller::source, !state.readingTrack && !state.mutating)
                     DesktopButton("搜索", controller::search, enabled = state.canSearch, primary = true, loading = state.searching)
                 }
             }
-            if (maxWidth >= 900.dp) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            if (maxWidth >= 1020.dp) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 track(Modifier.weight(1f))
                 search(Modifier, Modifier.width(280.dp))
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 track(Modifier.fillMaxWidth())
-                search(Modifier.widthIn(max = 560.dp).fillMaxWidth(), Modifier.weight(1f))
+                search(Modifier.widthIn(max = 690.dp).fillMaxWidth(), Modifier.weight(1f))
             }
         }
         ManualSourceStatuses(state.sourceStatuses)
