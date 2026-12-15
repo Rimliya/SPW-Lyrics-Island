@@ -8,18 +8,14 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**本分支为 1.11.0-test.4-BASS-GPU 测试版，要求 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。** 支持按类型筛选歌词、单曲选择正文 / 翻译 / 音译、重新分词和文本格式化。详见[上游审阅和测试说明](docs/upstream-review-20261216.md)。
+**当前正式版为 v1.11.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-test.4 修复了暂停时写回同一文件后频谱消失的问题。只有行时间的歌词在分词时会按词数均分时间，写入前请按实际演唱校准。已有逐字时间按原有边界处理。多声部或旧稿重叠过密时，频谱仅显示选中词的文字，其他词块仍可拖动。
-
-**当前正式版为 v1.10.2-BASS-GPU。** 运行环境为 Windows x64、Salt Player for Windows 1.19.0 或更高版本、Workshop API dev23 和 Java 25。
-
-[下载正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU) · [安装与更新](docs/installation.md) · [完整更新日志](docs/changelog-1.10.2.md)
+[下载正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.11.0-BASS-GPU) · [安装与更新](docs/installation.md) · [完整更新日志](docs/changelog-1.11.0.md)
 
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 从正式版附件下载 `spw-lyrics-island-1.10.2-BASS-GPU.spmod`。另附的 `-source.zip` 供查阅源码。
+2. 从正式版附件下载 `spw-lyrics-island-1.11.0-BASS-GPU.spmod`。另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -28,11 +24,13 @@ test.4 修复了暂停时写回同一文件后频谱消失的问题。只有行�
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 
-## v1.10.2 更新
+## v1.11.0 更新
 
-暂停时重载歌词，歌词时钟会保持暂停。更改关键词或歌词来源时会取消旧搜索，连续切换候选时只保留当前预览。Windows 玻璃背景捕获到新帧时会唤醒渲染器。Spout2 软件兼容模式按需分配并复用像素缓冲，关闭输出时释放离屏资源。发行包也按实际组件补齐了第三方声明。
+- **手动搜词**　按歌词类型筛选，再点「应用歌词」右侧箭头，按歌曲选择正文、翻译和音译。切歌再回来时保留选择。
+- **频谱打轴**　暂停时写回同一文件，频谱和缩放保持可用。缺少逐字时间时按词数均分行时间，写入前请按实际演唱校准。支持英文音节拆分、文本格式化、撤销和重做。
+- **词岛和工作台**　隐藏桌面词岛后，OBS 仍可独立接收 Spout2 画面。工作台写入标签时若无法安全替换文件，会保留原件并提示错误。
 
-上一版的缓存校验、画布回收、录屏工具条避让和字体回退等调整见 [v1.10.1 更新日志](docs/changelog-1.10.1.md) 与[优化记录](docs/optimization-124.md)。外部音源、虚拟曲目恢复等上游移植记录见 [v1.10.0 审阅记录](docs/upstream-review-20261110.md)。
+参阅[上游审阅记录](docs/upstream-review-20261216.md)和[上一版更新日志](docs/changelog-1.10.2.md)。
 
 ## 功能
 
