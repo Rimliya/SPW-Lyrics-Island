@@ -1,6 +1,7 @@
 package io.github.solitaire.spwlyrics.regression
 
 import io.github.solitaire.spwlyrics.application.TimingPlayback
+import io.github.solitaire.spwlyrics.application.TimingAudioDecoder
 import io.github.solitaire.spwlyrics.application.TimingPlaybackSnapshot
 import io.github.solitaire.spwlyrics.codec.MetadataLyricsImport
 import io.github.solitaire.spwlyrics.codec.LyricEditTime
@@ -13,6 +14,7 @@ import io.github.solitaire.spwlyrics.domain.AudioMetadata
 import io.github.solitaire.spwlyrics.domain.EditableLyrics
 import io.github.solitaire.spwlyrics.domain.TimingCursor
 import io.github.solitaire.spwlyrics.domain.TimingMark
+import io.github.solitaire.spwlyrics.domain.TimingPcm
 import io.github.solitaire.spwlyrics.domain.TimingSplit
 import io.github.solitaire.spwlyrics.domain.TimingTextFormat
 import io.github.solitaire.spwlyrics.domain.TrackQuery
@@ -20,6 +22,7 @@ import io.github.solitaire.spwlyrics.integration.metadataui.MetadataEditorContro
 import io.github.solitaire.spwlyrics.integration.metadataui.MetadataEditorOperations
 import io.github.solitaire.spwlyrics.integration.timingui.LyricsTimingController
 import io.github.solitaire.spwlyrics.storage.AudioFileRevision
+import io.github.solitaire.spwlyrics.storage.AudioMetadataSaved
 import io.github.solitaire.spwlyrics.storage.AudioMetadataSnapshot
 import io.github.solitaire.spwlyrics.storage.AudioMetadataStore
 import java.awt.EventQueue
@@ -29,6 +32,7 @@ import java.nio.file.attribute.FileTime
 internal object TimingTextChecks {
     fun run() {
         tokenization()
+        initialRanges()
         enhancedLrcResplitting()
         mixedTtmlResplitting()
         formatting()
@@ -62,6 +66,37 @@ internal object TimingTextChecks {
         check(prepared.lines[0].text == "singing\nOh-oh-oh")
         check(prepared.lines[0].translation == "translated")
         check(prepared.lines[1].words.map { it.text } == listOf("beau", "ti", "ful"))
+    }
+
+    private fun initialRanges() {
+        val base = TtmlEditCodec.openRaw(ttml("""
+            <p begin="1s" end="4s">hello beautiful morning 00</p>
+            <p begin="4s" end="5s">hello<br/>world<span ttm:role="x-translation">译文</span></p>
+            <p begin="5s" end="5.002s">one two three</p>
+        """))
+        val result = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(base, TimingSplit.ENGLISH_SYLLABLES).raw)
+        val words = result.lines.first().words
+        check(words.size == 8)
+        words.forEachIndexed { i, word ->
+            check(LyricEditTime.parse(word.start) == 1000L + 375 * i)
+            check(LyricEditTime.parse(word.end) == 1000L + 375 * (i + 1))
+        }
+        check(result.lines[1].translation == "译文")
+        for (line in result.lines) {
+            check(line.words.first().start == line.start && line.words.last().end == line.end)
+            check(line.words.zipWithNext().all { (a, b) -> a.end == b.start })
+        }
+        check(TimingWordPreparation.prepare(result, TimingSplit.ENGLISH_SYLLABLES).raw == result.raw)
+        val openRows = TtmlEditCodec.openRaw(ttml("""<p begin="1s">one two</p><p begin="3s">three four</p>"""))
+        val filled = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(openRows, TimingSplit.WHITESPACE, 6000).raw)
+        check(filled.lines.flatMap { it.words }.map { LyricEditTime.parse(it.end) } == listOf(2000L, 3000L, 4500L, 6000L))
+        for (mode in listOf(TimingSplit.CJK, TimingSplit.WHITESPACE)) {
+            val source = TtmlEditCodec.openRaw(ttml("""<p begin="1s" end="2s">你 好 世界</p>"""))
+            val line = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(source, mode).raw).lines.single()
+            check(line.text == "你 好 世界")
+            check(line.words.size == if (mode == TimingSplit.CJK) 4 else 3)
+            check(line.words.zipWithNext().all { (a, b) -> a.end == b.start && a.start != a.end })
+        }
     }
 
     private fun enhancedLrcResplitting() {
@@ -136,7 +171,8 @@ internal object TimingTextChecks {
         val loaded = AudioMetadataSnapshot(path, AudioFileRevision(0, FileTime.fromMillis(0), null), draft)
         val editor = MetadataEditorController(object : AudioMetadataStore {
             override fun read(path: Path) = loaded
-            override fun save(original: AudioMetadataSnapshot, edited: AudioMetadata) = error("No file writes")
+            override fun save(original: AudioMetadataSnapshot, edited: AudioMetadata) =
+                AudioMetadataSaved(original.copy(metadata = edited))
         }, object : MetadataEditorOperations {
             override fun currentAudioPath() = path.toString()
             override fun chooseAudioFile() = null
@@ -152,12 +188,19 @@ internal object TimingTextChecks {
             override fun pause(expectedPath: Path) = Unit
             override fun seek(expectedPath: Path, positionMs: Long) = Unit
             override fun rate(expectedPath: Path, value: Float) = Unit
+        }, decoder = object : TimingAudioDecoder {
+            override fun cancel() = Unit
+            override fun decode(path: Path, startMs: Long, durationMs: Long, cancelled: () -> Boolean): TimingPcm {
+                check(path == loaded.path)
+                return TimingPcm(startMs, 16000, FloatArray(2048))
+            }
         })
         try {
             EventQueue.invokeAndWait { editor.current() }
             awaitEditor { editor.state.loaded == loaded && editor.state.structured != null && !editor.state.busy }
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.ENGLISH_SYLLABLES) }
             awaitEditor { !editor.state.busy && timing.state.canUndo }
+            EventQueue.invokeAndWait { check(LyricEditTime.parse(timing.state.lines.last().words.last().end) == 9000L) }
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.WHITESPACE) }
             awaitEditor { !editor.state.busy && timing.state.lines[0].words.map { it.text } == listOf("hello") }
             EventQueue.invokeAndWait {
@@ -184,7 +227,18 @@ internal object TimingTextChecks {
                 repeat(3) { timing.undo(redoing = true) }
                 check(timing.state.lines[0].text == "Hello" && timing.state.lines[0].words[0].start == recorded)
                 check(!timing.state.canRedo)
+                timing.spectrum.follow(path, 1100, 9000)
             }
+            awaitEditor { timing.spectrum.data != null && editor.state.canSave }
+            EventQueue.invokeAndWait { editor.save() }
+            awaitEditor { editor.state.loaded !== loaded && !editor.state.busy && !editor.state.validating }
+            EventQueue.invokeAndWait { timing.poll() }
+            awaitEditor { timing.spectrum.data != null && !timing.spectrum.loading }
+            EventQueue.invokeAndWait {
+                timing.spectrum.retry(path, 1100, 9000)
+                check(timing.spectrum.loading)
+            }
+            awaitEditor { timing.spectrum.data != null && !timing.spectrum.loading }
         } finally {
             EventQueue.invokeAndWait { timing.close(); editor.close() }
         }

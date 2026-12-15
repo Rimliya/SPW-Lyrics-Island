@@ -22,25 +22,37 @@ internal object TimingWordPreparation {
     private val units = Regex("(?U)${latinWord.pattern}|(?:$CJK)++|(?:$OTHER_LETTER)++|\\d+|\\s+|\\X")
     private val punctuation = Regex("\\p{P}+")
 
-    fun prepare(base: EditableLyrics, mode: TimingSplit): TimingTextChange {
+    fun prepare(base: EditableLyrics, mode: TimingSplit, durationMs: Long? = null): TimingTextChange {
         var prepared = 0
+        var estimated = 0
+        val starts = base.lines.filterNot { it.background }.mapNotNullTo(java.util.TreeSet()) { LyricEditTime.parse(it.start) }
         val raw = TtmlEditCodec.apply(base, emptyMap()) { _, targets ->
             base.lines.filter { it.text.isNotBlank() }.forEach { line ->
-                if (splitLine(targets.getValue(line.id), line, mode)) prepared++
+                val start = LyricEditTime.parse(line.start)
+                val end = LyricEditTime.parse(line.end) ?: if (start != null && !line.background && line.words.isEmpty()) {
+                    starts.higher(start) ?: durationMs
+                } else null
+                if (splitLine(targets.getValue(line.id), line, mode, start ?: 0L, end)) {
+                    prepared++
+                    if (line.words.isEmpty()) estimated++
+                }
             }
         }
         return if (prepared == 0) TimingTextChange(base.raw, "歌词已符合所选分词方式，或含有需保留的标记。")
+        else if (estimated > 0) TimingTextChange(raw, "已分词 $prepared 行，其中 $estimated 行按词数均分时间，请在写入前校准。")
         else TimingTextChange(raw, "已重新分词 $prepared 行。")
     }
 
-    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit): Boolean {
+    private data class Batch(val anchor: Node?, val nodes: List<Node>, val before: List<TimingTextPiece>,
+        val parts: List<String>, val start: Long, val end: Long)
+
+    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit, start: Long, until: Long?): Boolean {
         val children = (0 until element.childNodes.length).map { element.childNodes.item(it) }
         val elements = children.filterIsInstance<Element>()
         val wordsByChild = line.words.groupBy {
             elements[it.path[line.path.size]]
         }
-        val start = LyricEditTime.parse(line.start) ?: 0L
-        val end = maxOf(LyricEditTime.parse(line.end) ?: start, start)
+        val end = maxOf(until ?: start, start)
         val nextStarts = LongArray(children.size)
         var nextStart = end
         for (index in children.indices.reversed()) {
@@ -50,8 +62,19 @@ internal object TimingWordPreparation {
 
         var batchStart = start
         var previousEnd = start
-        var changed = false
+        val batches = mutableListOf<Batch>()
         val batch = mutableListOf<Pair<Node, TimingTextPiece>>()
+        fun flush(anchor: Node?, until: Long) {
+            if (batch.isEmpty()) return
+            val before = batch.map { it.second }
+            val text = before.joinToString("") { it.text }
+            if (text.isNotBlank()) {
+                val parts = tokens(text, mode)
+                check(parts.joinToString("") == text) { "分词结果与歌词正文不一致。" }
+                batches += Batch(anchor, batch.map { it.first }, before, parts, batchStart, maxOf(batchStart, until))
+            }
+            batch.clear()
+        }
         for ((index, child) in children.withIndex()) {
             val words = wordsByChild[child].orEmpty()
             val word = words.singleOrNull()
@@ -60,15 +83,26 @@ internal object TimingWordPreparation {
                     batch += child to TimingTextPiece(child.nodeValue)
                 child is Element && word != null && child.isSimpleTimingSpan(word) ->
                     batch += child to TimingTextPiece(word.text, word.timeRange())
-                else -> {
-                    if (replaceBatch(element, child, batch, mode, batchStart, nextStarts[index], line.words.isNotEmpty())) changed = true
-                    batch.clear()
-                }
+                else -> flush(child, nextStarts[index])
             }
             words.lastOrNull()?.let { previousEnd = LyricEditTime.parse(it.end) ?: previousEnd }
             if (batch.isEmpty()) batchStart = previousEnd
         }
-        return replaceBatch(element, null, batch, mode, batchStart, end, line.words.isNotEmpty()) || changed
+        flush(null, end)
+        // A line may contain several runs separated by <br/> or annotation nodes.
+        // Use one clock for the whole line so each run starts where the last one ended.
+        val initial = if (line.words.isEmpty()) TimingWordRanges.Initial(start, end,
+            batches.sumOf { it.parts.count(String::isNotBlank) }) else null
+        var changed = false
+        for (run in batches) {
+            val after = initial?.let { run.parts.map(it::next) }
+                ?: TimingWordRanges.project(run.before, run.parts, run.start, run.end)
+            if (after == run.before) continue
+            run.nodes.forEach { element.removeChild(it) }
+            insertPieces(element, run.anchor, after)
+            changed = true
+        }
+        return changed
     }
 
     private fun Element.isSimpleTimingSpan(word: EditableLyricWord): Boolean =
@@ -81,18 +115,8 @@ internal object TimingWordPreparation {
         return begin..maxOf(begin, checkNotNull(LyricEditTime.parse(end)))
     }
 
-    private fun replaceBatch(element: Element, anchor: Node?, batch: List<Pair<Node, TimingTextPiece>>, mode: TimingSplit,
-        start: Long, end: Long, hasWordTimes: Boolean): Boolean {
-        if (batch.isEmpty()) return false
-        val before = batch.map { it.second }
-        val text = before.joinToString("") { it.text }
-        if (text.isBlank()) return false
-        val parts = tokens(text, mode)
-        check(parts.joinToString("") == text) { "分词结果与歌词正文不一致。" }
-        val after = TimingWordRanges.project(before, parts, start, maxOf(start, end), hasWordTimes)
-        if (after == before) return false
+    private fun insertPieces(element: Element, anchor: Node?, after: List<TimingTextPiece>) {
         val xml = element.ownerDocument
-        batch.forEach { (node, _) -> element.removeChild(node) }
         after.forEach { (value, range) ->
             val node = if (range == null) xml.createTextNode(value) else xml.createElementNS(element.namespaceURI, "span").apply {
                 setAttribute("begin", LyricEditTime.format(range.first))
@@ -101,7 +125,6 @@ internal object TimingWordPreparation {
             }
             element.insertBefore(node, anchor)
         }
-        return true
     }
 
     fun tokens(text: String, mode: TimingSplit): List<String> {

@@ -8,7 +8,9 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**本分支为 1.11.0-test.3-BASS-GPU 测试版，要求 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。** 支持按类型筛选歌词、单曲选择正文 / 翻译 / 音译、重新分词和文本格式化，保留 test.2 频谱修复。详见[本次上游审阅和测试说明](docs/upstream-review-20261216.md)。
+**本分支为 1.11.0-test.4-BASS-GPU 测试版，要求 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。** 支持按类型筛选歌词、单曲选择正文 / 翻译 / 音译、重新分词和文本格式化。详见[上游审阅和测试说明](docs/upstream-review-20261216.md)。
+
+test.4 修复了暂停时写回同一文件后频谱消失的问题。只有行时间的歌词在分词时会按词数均分时间，写入前请按实际演唱校准。已有逐字时间按原有边界处理。多声部或旧稿重叠过密时，频谱仅显示选中词的文字，其他词块仍可拖动。
 
 **当前正式版为 v1.10.2-BASS-GPU。** 运行环境为 Windows x64、Salt Player for Windows 1.19.0 或更高版本、Workshop API dev23 和 Java 25。
 

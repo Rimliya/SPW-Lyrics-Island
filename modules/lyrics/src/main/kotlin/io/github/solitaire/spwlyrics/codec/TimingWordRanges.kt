@@ -13,13 +13,22 @@ internal object TimingWordRanges {
         }
     }
 
-    fun project(before: List<TimingTextPiece>, parts: List<String>, start: Long, end: Long,
-        hasWordTimes: Boolean): List<TimingTextPiece> {
-        if (!hasWordTimes) {
-            val range = start..end
-            return parts.map { text -> TimingTextPiece(text, range.takeUnless { text.isBlank() }) }
-        }
+    /** Round absolute boundaries once. Even a very short line must stay inside its source interval. */
+    class Initial(private val start: Long, end: Long, private val count: Int) {
+        private val duration = end - start
+        private var index = 0
+        private var boundary = start
 
+        fun next(text: String): TimingTextPiece {
+            if (text.isBlank()) return TimingTextPiece(text)
+            val from = boundary
+            index++
+            boundary = start + duration / count * index + (duration % count) * index / count
+            return TimingTextPiece(text, from..boundary)
+        }
+    }
+
+    fun project(before: List<TimingTextPiece>, parts: List<String>, start: Long, end: Long): List<TimingTextPiece> {
         val timeline = buildList {
             var offset = 0
             var previousEnd = 0

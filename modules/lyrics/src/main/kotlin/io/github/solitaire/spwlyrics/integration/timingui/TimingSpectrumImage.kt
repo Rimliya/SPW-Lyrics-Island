@@ -55,7 +55,9 @@ internal fun TimingSpectrumImage(data: TimingSpectrum, viewStart: Long, span: Lo
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clip(SaltTheme.shapes.small).background(Color(0xFF080D24))) {
             val lanes = (words.maxOfOrNull { it.lane + 1 } ?: 1).coerceAtLeast(1)
             val laneHeight = minOf(23.dp, maxHeight * .4f / lanes)
-            val lanePixels = with(androidx.compose.ui.platform.LocalDensity.current) { laneHeight.toPx() }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val lanePixels = with(density) { laneHeight.toPx() }
+            val showAllLabels = with(density) { laneHeight >= 18.sp.toDp() }
             val input = Modifier.fillMaxSize().spectrumWordInput(start, span, words, selected, lanePixels, duration,
                 { preview = it }, edit, seek)
             Canvas(input.semantics { contentDescription = "频谱：20 Hz 到 8 kHz，对数频率；滚轮横移，拖动字块或边界改时间" }) {
@@ -82,11 +84,14 @@ internal fun TimingSpectrumImage(data: TimingSpectrum, viewStart: Long, span: Lo
                 val from = ((word.start - start).toFloat() / span).coerceAtLeast(0f)
                 val to = ((word.end - start).toFloat() / span).coerceAtMost(1f)
                 val cellWidth = maxWidth * (to - from)
-                if (cellWidth >= 16.dp) Text(word.text,
+                // Dense backing vocals and older drafts can have many coincident words.
+                // Keep all handles active, but only label the selection if rows cannot fit text.
+                if (cellWidth >= 16.dp && (showAllLabels || word.cursor == primary)) Text(word.text,
                     Modifier.offset(x = maxWidth * from, y = laneHeight * word.lane).widthIn(max = minOf(cellWidth, 150.dp)).padding(2.dp),
                     color = Color.White, style = SaltTheme.textStyles.sub, maxLines = 1)
             }
-            Text("8k Hz", Modifier.align(Alignment.TopEnd).padding(3.dp), color = Color.White.copy(alpha = .6f), fontSize = 10.sp)
+            val labelOffset = if (words.isEmpty()) 0.dp else laneHeight * lanes + if (showAllLabels) 0.dp else 18.dp
+            Text("8 kHz", Modifier.align(Alignment.TopEnd).offset(y = labelOffset).padding(3.dp), color = Color.White.copy(alpha = .6f), fontSize = 10.sp)
             Text("20 Hz", Modifier.align(Alignment.BottomEnd).padding(3.dp), color = Color.White.copy(alpha = .6f), fontSize = 10.sp)
         }
         Canvas(Modifier.height(28.dp).fillMaxWidth().clip(SaltTheme.shapes.small)

@@ -58,7 +58,16 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
         viewStartMs = next
         ensureData(debounce = 70)
     }
-    fun retry() { refreshDependency(); ensureData(force = true) }
+    fun retry(file: Path, centerMs: Long, duration: Long) {
+        refreshDependency()
+        if (path == file) ensureData(force = true)
+        else follow(file, centerMs, duration, force = true)
+    }
+    // A tag write replaces the snapshot while the paused panel's effect keys stay unchanged.
+    // Keep its viewport and binding, and supersede any decode still reading the old file.
+    fun sourceChanged(file: Path?) {
+        if (file != null && file == path) ensureData(force = true) else reset()
+    }
     private fun clamp(start: Long) = start.coerceIn(0, if (durationMs > 0) (durationMs - spanMs).coerceAtLeast(0) else Long.MAX_VALUE / 2)
     private fun ensureData(force: Boolean = false, debounce: Long = 0) {
         val file = path ?: return
@@ -93,6 +102,6 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
         }, debounce, TimeUnit.MILLISECONDS)
     }
     fun cancel() { generation.incrementAndGet(); task?.cancel(true); task = null; decoder.cancel(); loading = false; requestedSpan = 0 }
-    fun reset() { cancel(); path = null; data = null; error = null; viewStartMs = 0 }
+    private fun reset() { cancel(); path = null; data = null; error = null; viewStartMs = 0; durationMs = 0 }
     override fun close() { closed = true; cancel(); worker.shutdownNow(); decoder.close() }
 }

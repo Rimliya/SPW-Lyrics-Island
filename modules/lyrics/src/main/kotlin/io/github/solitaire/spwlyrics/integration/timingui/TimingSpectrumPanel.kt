@@ -51,7 +51,9 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
                     DesktopButton("定位所选", { browsing = false; file?.let { controller.follow(it, selectedTime, snapshot?.durationMs ?: 0, force = true) } })
                 }
             }, endContent = {
-                DesktopButton(if (controller.loading) "分析中…" else "重新分析", controller::retry, enabled = !controller.loading)
+                DesktopButton(if (controller.loading) "分析中…" else "重新分析", {
+                    file?.let { controller.retry(it, center, snapshot?.durationMs ?: 0) }
+                }, enabled = file != null && !controller.loading)
             }, verticalAlignment = Alignment.CenterVertically)
             LyricsTransition(controller.data != null, Modifier.weight(1f).fillMaxWidth()) { available ->
                 val data = controller.data

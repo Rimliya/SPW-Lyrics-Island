@@ -62,7 +62,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     private fun syncDraft() {
         val current = editor.state
         val base = current.structured
-        if (loaded !== current.loaded) spectrum.reset()
+        if (loaded !== current.loaded) spectrum.sourceChanged(current.loaded?.path)
         if (loaded !== current.loaded || this.base !== base || observedEdits !== current.lineEdits) {
             loaded = current.loaded
             undo.clear(); redo.clear(); pressing.clear()
@@ -178,7 +178,11 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         syncDraft()
     }
 
-    fun prepare(mode: TimingSplit) = changeText { TimingWordPreparation.prepare(it, mode) }
+    fun prepare(mode: TimingSplit) {
+        // Read on the UI thread. The host verifies the edited file matches the playing track.
+        val duration = try { read().durationMs } catch (_: Exception) { null }
+        changeText { TimingWordPreparation.prepare(it, mode, duration) }
+    }
 
     fun format(format: TimingTextFormat) = changeText { TimingTextFormatting.format(it, format) }
 
