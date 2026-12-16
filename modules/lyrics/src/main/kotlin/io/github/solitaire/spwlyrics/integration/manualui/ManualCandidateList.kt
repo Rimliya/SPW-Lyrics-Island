@@ -45,7 +45,11 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("搜索结果  ${rows.size}" + if (state.matchingAutomatic) " · 正在自动搜索…" else "",
                 Modifier.weight(1f), color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
-            CandidateSortMenu(sort, selectSort)
+            CandidateSortMenu(sort) { column ->
+                selectSort(column)
+                // Keep a reversed list at the top instead of following the old first item's key.
+                list.requestScrollToItem(0)
+            }
         }
         LyricsSection(Modifier.weight(1f)) {
             Box(Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
