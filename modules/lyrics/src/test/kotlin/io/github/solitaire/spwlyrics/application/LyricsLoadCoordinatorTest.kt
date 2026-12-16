@@ -63,6 +63,44 @@ class LyricsLoadCoordinatorTest {
         }
     }
 
+    @Test fun blockedSidecarDoesNotDelayNextTrackOrShutdown() {
+        for (close in listOf(false, true)) {
+            val older = TrackQuery("A", listOf("artist"), "album", path = "D:/A.flac")
+            val newer = older.copy(title = "B", path = "D:/B.flac")
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val coordinator = LyricsLoadCoordinator(FileLyricsCache(directory), LyricsResolver(emptyList()), object : LyricsRefreshBridge {
+                override fun reloadCurrentLyrics() = true
+            })
+            Executors.newFixedThreadPool(2).use { pool ->
+                try {
+                    val first = pool.submit<String?> {
+                        coordinator.onLoad(older, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.MANUAL_ONLY,
+                            localTtml = {
+                                entered.countDown()
+                                check(release.await(6, TimeUnit.SECONDS))
+                                document("old text")
+                            })
+                    }
+                    assertTrue(entered.await(3, TimeUnit.SECONDS))
+                    val next = pool.submit<String?> {
+                        if (close) { coordinator.close(); null }
+                        else coordinator.onLoad(newer, LyricsLoadPhase.BEFORE_LOCAL,
+                            AutomaticReplacementPolicy.MANUAL_ONLY, localTtml = { document("new text") })
+                    }
+                    val result = next.get(3, TimeUnit.SECONDS)
+                    if (!close) assertTrue("new text" in result.orEmpty())
+                    assertEquals(if (close) null else newer, coordinator.currentQuery())
+                    release.countDown()
+                    assertNull(first.get(3, TimeUnit.SECONDS))
+                } finally {
+                    release.countDown()
+                    if (!close) coordinator.close()
+                }
+            }
+        }
+    }
+
     private fun document(text: String) = LyricsDocument(LyricsSource.LOCAL, LyricsFormat.LRC,
         listOf(LyricLine(startMs = 0, endMs = 1_000, text = text)))
 }

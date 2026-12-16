@@ -25,34 +25,52 @@ internal object TimingWordPreparation {
     fun prepare(base: EditableLyrics, mode: TimingSplit, durationMs: Long? = null): TimingTextChange {
         var prepared = 0
         var estimated = 0
-        val starts = base.lines.filterNot { it.background }.mapNotNullTo(java.util.TreeSet()) { LyricEditTime.parse(it.start) }
+        var untimed = 0
+        val starts = base.lines.filterNot { it.background }.groupBy { it.agent }.mapValues { (_, lines) ->
+            lines.mapNotNullTo(java.util.TreeSet()) { LyricEditTime.parse(it.start) }
+        }
         val raw = TtmlEditCodec.apply(base, emptyMap()) { _, targets ->
             base.lines.filter { it.text.isNotBlank() }.forEach { line ->
                 val start = LyricEditTime.parse(line.start)
                 val end = LyricEditTime.parse(line.end) ?: if (start != null && !line.background && line.words.isEmpty()) {
-                    starts.higher(start) ?: durationMs
+                    starts[line.agent]?.higher(start) ?: durationMs
                 } else null
-                if (splitLine(targets.getValue(line.id), line, mode, start ?: 0L, end)) {
-                    prepared++
-                    if (line.words.isEmpty()) estimated++
+                if (start == null || end == null || end <= start) {
+                    untimed++
+                    return@forEach
+                }
+                when (splitLine(targets.getValue(line.id), line, mode, start, end)) {
+                    SplitResult.CHANGED -> {
+                        prepared++
+                        if (line.words.isEmpty()) estimated++
+                    }
+                    SplitResult.TOO_SHORT -> untimed++
+                    SplitResult.KEPT -> Unit
                 }
             }
         }
-        return if (prepared == 0) TimingTextChange(base.raw, "歌词已符合所选分词方式，或含有需保留的标记。")
-        else if (estimated > 0) TimingTextChange(raw, "已分词 $prepared 行，其中 $estimated 行按词数均分时间，请在写入前校准。")
-        else TimingTextChange(raw, "已重新分词 $prepared 行。")
+        val message = buildString {
+            if (prepared > 0) {
+                append("已分词 $prepared 行。")
+                if (estimated > 0) append("其中 $estimated 行按词数均分时间，请在写入前校准。")
+            }
+            if (untimed > 0) append("$untimed 行缺少时间或时长不足，已保留原文。请先手动设置行起止时间，再分词。")
+            if (isEmpty()) append("歌词已符合所选分词方式，或含有需保留的标记。")
+        }
+        return TimingTextChange(if (prepared == 0) base.raw else raw, message)
     }
+
+    private enum class SplitResult { CHANGED, KEPT, TOO_SHORT }
 
     private data class Batch(val anchor: Node?, val nodes: List<Node>, val before: List<TimingTextPiece>,
         val parts: List<String>, val start: Long, val end: Long)
 
-    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit, start: Long, until: Long?): Boolean {
+    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit, start: Long, end: Long): SplitResult {
         val children = (0 until element.childNodes.length).map { element.childNodes.item(it) }
         val elements = children.filterIsInstance<Element>()
         val wordsByChild = line.words.groupBy {
             elements[it.path[line.path.size]]
         }
-        val end = maxOf(until ?: start, start)
         val nextStarts = LongArray(children.size)
         var nextStart = end
         for (index in children.indices.reversed()) {
@@ -91,18 +109,23 @@ internal object TimingWordPreparation {
         flush(null, end)
         // A line may contain several runs separated by <br/> or annotation nodes.
         // Use one clock for the whole line so each run starts where the last one ended.
-        val initial = if (line.words.isEmpty()) TimingWordRanges.Initial(start, end,
-            batches.sumOf { it.parts.count(String::isNotBlank) }) else null
-        var changed = false
-        for (run in batches) {
+        val count = batches.sumOf { it.parts.count(String::isNotBlank) }
+        if (count == 0) return SplitResult.KEPT
+        if (line.words.isEmpty() && end - start < count) return SplitResult.TOO_SHORT
+        val initial = if (line.words.isEmpty()) TimingWordRanges.Initial(start, end, count) else null
+        // Plan the entire row first. A short run after a line break must not leave a half-edited row.
+        val changes = batches.mapNotNull { run ->
             val after = initial?.let { run.parts.map(it::next) }
                 ?: TimingWordRanges.project(run.before, run.parts, run.start, run.end)
-            if (after == run.before) continue
+            if (after == run.before) return@mapNotNull null
+            if (after.any { piece -> piece.times?.let { it.last <= it.first } == true }) return SplitResult.TOO_SHORT
+            run to after
+        }
+        for ((run, after) in changes) {
             run.nodes.forEach { element.removeChild(it) }
             insertPieces(element, run.anchor, after)
-            changed = true
         }
-        return changed
+        return if (changes.isEmpty()) SplitResult.KEPT else SplitResult.CHANGED
     }
 
     private fun Element.isSimpleTimingSpan(word: EditableLyricWord): Boolean =

@@ -39,6 +39,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private var automatic: Future<*>? = null
     private var searchTask: Future<*>? = null
     private var previewTask: Future<*>? = null
+    private var visibleTask: Future<*>? = null
+    private var inspectionDeadline = 0L
+    private var viewport = emptyList<CandidateScore>()
+    private val requested = mutableSetOf<Pair<LyricsSource, String>>()
     private var previewConnections: ProviderCancellation? = null
 
     fun searchMetadata(query: TrackQuery) {
@@ -99,6 +103,12 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             state = state.copy(selected = null, document = null, lyricsMetadata = emptyMap(), previewing = false)
         }
         state = state.copy(typeFilter = value)
+        // A user-requested filter may need rows outside the viewport to determine membership.
+        if (!state.searching && System.nanoTime() >= inspectionDeadline) {
+            inspectionDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(6)
+            requested.clear()
+        }
+        inspectVisible()
     }
 
     private fun cancelPreview() {
@@ -115,6 +125,11 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         searchGeneration++
         searchTask?.cancel(true)
         searchTask = null
+        visibleTask?.cancel(true)
+        visibleTask = null
+        requested.clear()
+        inspectionDeadline = 0L
+        viewport = emptyList()
         cancelPreview()
     }
 
@@ -141,6 +156,8 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         val source = state.source
         cancelSearchAndPreview()
         val generation = searchGeneration
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(6)
+        inspectionDeadline = deadline
         var searchRunning = false
         var refreshPending = false
         state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
@@ -148,16 +165,31 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             searching = true, previewing = false, searched = false, status = "正在搜索…", error = false)
         refreshAutomatic(query)
         lateinit var reportStatus: (ProviderSearchStatus) -> Unit
+        fun merge(rows: List<CandidateScore>): List<CandidateScore> {
+            val actual = state.candidates.associateBy { it.candidate.source to it.candidate.remoteId }
+            return rows.map { row ->
+                val inspected = actual[row.candidate.source to row.candidate.remoteId]
+                if (row.candidate.qualityHint == null && inspected?.candidate?.qualityHint != null) inspected else row
+            }
+        }
         fun loadResults() {
+            if (System.nanoTime() >= deadline) return
             searchRunning = true
             searchTask = submit({ searchGeneration == generation }, {
-                operations.search(query, keywords, source, reportStatus)
+                operations.searchProgressively(query, keywords, source, deadline, reportStatus) { rows ->
+                    EventQueue.invokeLater {
+                        if (!closed && searchGeneration == generation && searchRunning) {
+                            state = state.copy(candidates = merge(rows), searched = true)
+                        }
+                    }
+                }
             }, { rows ->
                 searchRunning = false
                 // Late provider results update the list without interrupting selection or preview.
-                state = state.copy(candidates = rows, searching = false, searched = true,
-                    status = if (state.searching) "" else state.status)
+                state = state.copy(candidates = merge(rows), searching = false, searched = true,
+                    status = if (state.status == "正在搜索…") "" else state.status)
                 if (state.selected == null) state.applied?.takeIf(state.typeFilter::matches)?.let(::select)
+                inspectVisible()
                 if (refreshPending) {
                     refreshPending = false
                     loadResults()
@@ -181,6 +213,37 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             }
         }
         loadResults()
+    }
+
+    /** A settled viewport can request more quality labels without blocking preview or restarting search. */
+    fun visible(rows: List<CandidateScore>) {
+        viewport = rows
+        inspectVisible()
+    }
+
+    private fun inspectVisible() {
+        val deadline = inspectionDeadline
+        val generation = searchGeneration
+        if (closed || System.nanoTime() >= deadline || visibleTask != null) return
+        val filtered = state.typeFilter in setOf(CandidateType.LINE, CandidateType.PLAIN, CandidateType.KARAOKE)
+        val candidates = state.candidates.associateBy { it.candidate.source to it.candidate.remoteId }
+        val visible = viewport.mapNotNull { candidates[it.candidate.source to it.candidate.remoteId] }
+        val priority = if (filtered) visible + state.candidates else visible
+        val pending = priority.asSequence().map { it.candidate }.filter {
+            it.source.hasLyrics && it.qualityHint == null && (it.source to it.remoteId) !in requested
+        }.distinctBy { it.source to it.remoteId }.take(8).toList()
+        if (pending.isEmpty()) return
+        requested += pending.map { it.source to it.remoteId }
+        visibleTask = submit({ searchGeneration == generation }, { operations.inspect(pending, deadline) }, { checked ->
+            visibleTask = null
+            val hints = checked.associateBy { it.source to it.remoteId }
+            state = state.copy(candidates = state.candidates.map { row ->
+                val candidate = row.candidate
+                val hint = hints[candidate.source to candidate.remoteId]?.qualityHint
+                if (hint == null || candidate.qualityHint != null) row else row.copy(candidate = candidate.copy(qualityHint = hint))
+            })
+            inspectVisible()
+        }, { visibleTask = null })
     }
 
     private fun refreshAutomatic(query: TrackQuery) {

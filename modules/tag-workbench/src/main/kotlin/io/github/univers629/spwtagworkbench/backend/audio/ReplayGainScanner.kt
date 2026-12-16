@@ -55,13 +55,14 @@ object ReplayGainScanner {
          */
         val cancelled: Boolean = false,
     ) {
-        val ok: Boolean get() = error == null && !integratedLufs.isNaN()
+        val ok: Boolean get() = error == null && !cancelled && integratedLufs.isFinite() &&
+            gainDb.isFinite() && peakLinear.isFinite() && peakLinear > 0.0 && peakDbfs.isFinite()
 
         /** 按规范格式化增益：`[-]a.bb dB`，如 `-9.38 dB` / `5.00 dB`。 */
-        fun gainText(): String = formatGain(gainDb)
+        fun gainText(): String = if (ok) formatGain(gainDb) else ""
 
         /** 按规范格式化峰值：`c.dddddd`。 */
-        fun peakText(): String = formatPeak(peakLinear)
+        fun peakText(): String = if (ok) formatPeak(peakLinear) else ""
 
         companion object {
             /** 取消原因文本（不含「失败」字样，避免 UI 误报）。 */
@@ -91,7 +92,7 @@ object ReplayGainScanner {
      * 负增益带 `-`，正增益**不带** `+`（规范的 value 格式是 `[-]a.bb dB`）。
      */
     fun formatGain(db: Double): String =
-        if (db.isNaN()) {
+        if (!db.isFinite()) {
             ""
         } else {
             String.format(java.util.Locale.US, "%.2f dB", db)
@@ -99,7 +100,7 @@ object ReplayGainScanner {
 
     /** 规范规定的峰值文本格式：1.0 为满刻度，六位小数足够精确表示 16 位音频。 */
     fun formatPeak(linear: Double): String =
-        if (linear.isNaN()) {
+        if (!linear.isFinite() || linear < 0.0) {
             ""
         } else {
             String.format(java.util.Locale.US, "%.6f", linear.coerceAtLeast(0.0))
@@ -191,7 +192,18 @@ object ReplayGainScanner {
                     return TrackScan(path = path, error = "解码结果为空（0 个采样）", channels = channels, sampleRate = sampleRate)
                 }
 
+                if (!isActive()) return TrackScan.cancelled(path, channels, sampleRate, decoded)
                 val result = session.result()
+                if (!isActive()) return TrackScan.cancelled(path, channels, sampleRate, decoded)
+                if (!result.integratedLufs.isFinite() || !result.gainDb(REFERENCE_LUFS).isFinite() ||
+                    !result.peakLinear.isFinite() || result.peakLinear <= 0 || !result.peakDbfs.isFinite()
+                ) {
+                    return TrackScan(
+                        path = path, channels = channels, sampleRate = sampleRate,
+                        durationMs = decoded * 1000L / sampleRate,
+                        error = "静音、片段过短或无有效响度数据，已保留原标签。",
+                    )
+                }
                 TrackScan(
                     path = path,
                     integratedLufs = result.integratedLufs,

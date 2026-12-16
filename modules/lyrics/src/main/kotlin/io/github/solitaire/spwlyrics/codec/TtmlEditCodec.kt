@@ -19,6 +19,7 @@ internal object TtmlEditCodec {
     }
 
     fun openRaw(raw: String): EditableLyrics {
+        val locator = ElementLocator()
         val xml = TtmlXmlDocument.parse(raw)
         val secondary = TtmlSecondaryText(xml)
         val rows = mutableListOf<EditableLyricLine>()
@@ -33,13 +34,13 @@ internal object TtmlEditCodec {
             val text = element.lyricText()
             val start = element.time("begin") ?: wordNodes.firstOrNull()?.time("begin")
             val end = element.endTime() ?: wordNodes.lastOrNull()?.endTime()
-            rows += EditableLyricLine(rows.size, element.path(), LyricEditTime.format(start), LyricEditTime.format(end),
+            rows += EditableLyricLine(rows.size, locator.path(element), LyricEditTime.format(start), LyricEditTime.format(end),
                 text, generateSequence(element as Node?) { it.parentNode }.filterIsInstance<Element>()
                     .map { it.attribute("agent") }.firstOrNull(String::isNotBlank).orEmpty(),
                 element.role() in backgrounds,
                 secondary.read(element, translations),
                 secondary.read(element, romanizations),
-                wordNodes.map { word -> EditableLyricWord(word.path(), LyricEditTime.format(word.time("begin")),
+                wordNodes.map { word -> EditableLyricWord(locator.path(word), LyricEditTime.format(word.time("begin")),
                     LyricEditTime.format(word.endTime()), word.lyricText(trim = false), word.elements().isNotEmpty()) })
         }
         val paragraphs = xml.getElementsByTagNameNS("*", "p")
@@ -58,11 +59,12 @@ internal object TtmlEditCodec {
 
     fun apply(base: EditableLyrics, edits: Map<Int, EditableLyricLine>,
         transform: (Document, Map<Int, Element>) -> Unit = { _, _ -> }): String {
+        val locator = ElementLocator()
         val xml = TtmlXmlDocument.parse(base.raw)
         val secondary = TtmlSecondaryText(xml)
         xml.documentElement.setAttributeNS(XMLConstants.XMLNS_ATTRIBUTE_NS_URI, "xmlns:ttm", TTM)
-        val targets = base.lines.associate { it.id to resolve(xml.documentElement, it.path) }.toMutableMap()
-        val wordTargets = base.lines.flatMap { it.words }.associate { it.path to resolve(xml.documentElement, it.path) }
+        val targets = base.lines.associate { it.id to locator.resolve(xml.documentElement, it.path) }.toMutableMap()
+        val wordTargets = base.lines.flatMap { it.words }.associate { it.path to locator.resolve(xml.documentElement, it.path) }
         val sidesChanged = edits.values.any { it.vocalPart != null }
         if (sidesChanged) TtmlVocalParts.normalize(xml.documentElement, base, edits, targets)
         edits.forEach { (id, edited) ->
@@ -144,6 +146,19 @@ internal object TtmlEditCodec {
         }
         walk(this@lyricText)
     }.let { if (trim) it.trim() else it }
-    private fun Element.path(): List<Int> = (parentNode as? Element)?.let { it.path() + it.elements().indexOf(this) } ?: emptyList()
-    private fun resolve(root: Element, path: List<Int>): Element = path.fold(root) { parent, index -> parent.elements()[index] }
+    // One locator per parse. Retain element ordinals only until the editing pass finishes.
+    private class ElementLocator {
+        private val children = java.util.IdentityHashMap<Element, List<Element>>()
+        private val ordinals = java.util.IdentityHashMap<Element, Int>()
+        private fun indexed(parent: Element): List<Element> = children.getOrPut(parent) {
+            parent.elements().also { rows -> rows.forEachIndexed { index, child -> ordinals[child] = index } }
+        }
+        fun path(element: Element): List<Int> {
+            val parent = element.parentNode as? Element ?: return emptyList()
+            indexed(parent)
+            return path(parent) + ordinals.getValue(element)
+        }
+        fun resolve(root: Element, path: List<Int>): Element =
+            path.fold(root) { parent, index -> indexed(parent)[index] }
+    }
 }

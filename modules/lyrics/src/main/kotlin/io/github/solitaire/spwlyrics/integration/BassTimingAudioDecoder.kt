@@ -9,9 +9,8 @@ import io.github.solitaire.spwlyrics.domain.TimingAudioDependency
 import io.github.solitaire.spwlyrics.domain.TimingPcm
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
-import kotlin.math.floor
 
 /**
  * Timing decoder backed by the host's already-initialized BASS engine.
@@ -21,7 +20,7 @@ import kotlin.math.floor
  * window, downmixes to mono and resamples to the 16 kHz PCM expected by timing analysis.
  */
 internal class BassTimingAudioDecoder : TimingAudioDecoder {
-    private val cancelled = AtomicBoolean(false)
+    private val cancellation = AtomicLong()
 
     @Volatile
     private var closed = false
@@ -31,8 +30,8 @@ internal class BassTimingAudioDecoder : TimingAudioDecoder {
 
     override fun decode(path: Path, startMs: Long, durationMs: Long, cancelled: () -> Boolean): TimingPcm {
         require(startMs >= 0 && durationMs in 1000..60000)
+        val revision = cancellation.get()
         check(!closed)
-        this.cancelled.set(false)
 
         val bass = BassLibrary.load()
         var stream = 0
@@ -53,40 +52,37 @@ internal class BassTimingAudioDecoder : TimingAudioDecoder {
             val channels = info.chans
             check(sourceRate > 0 && channels > 0) { "BASS 返回了无效的音频格式。" }
 
+            val filter = if (sourceRate > TARGET_RATE) TimingLowPass(sourceRate, TARGET_RATE) else null
+            val radius = filter?.radius ?: 1
+            val bytesPerFrame = channels * Float.SIZE_BYTES
             val bytePosition = bass.BASS_ChannelSeconds2Bytes(stream, startMs / 1000.0)
-            check(bass.BASS_ChannelSetPosition(stream, bytePosition, BASS_POS_BYTE)) {
+            val lead = minOf(radius.toLong(), bytePosition / bytesPerFrame).coerceAtLeast(0)
+            check(bytePosition >= 0 && bass.BASS_ChannelSetPosition(stream, bytePosition - lead * bytesPerFrame, BASS_POS_BYTE)) {
                 "无法定位到 ${startMs}ms（${bassFailure(bass.BASS_ErrorGetCode())}）"
             }
 
             val expected = ceil(durationMs * TARGET_RATE / 1000.0).toInt()
             val output = FloatArray(expected)
-            val reader = MonoFrameReader(bass, stream, channels)
-            val step = sourceRate.toDouble() / TARGET_RATE
-            var sourcePosition = 0.0
+            val reader = MonoFrameReader(bass, stream, channels, radius)
             var written = 0
-
             while (written < expected) {
-                if (this.cancelled.get() || cancelled() || Thread.currentThread().isInterrupted) {
+                if (written and 255 == 0 && (closed || cancellation.get() != revision || cancelled() || Thread.currentThread().isInterrupted)) {
                     throw InterruptedException()
                 }
-                val leftIndex = floor(sourcePosition).toLong()
-                if (!reader.ensure(leftIndex)) break
-                val left = reader[leftIndex]
-                val right = if (reader.ensure(leftIndex + 1)) reader[leftIndex + 1] else left
-                val fraction = (sourcePosition - leftIndex).toFloat()
-                output[written++] = left + (right - left) * fraction
-                sourcePosition += step
+                val clock = written.toLong() * sourceRate
+                val index = lead + clock / TARGET_RATE
+                if (!reader.ensure(index)) break
+                output[written++] = reader.sample(index, (clock % TARGET_RATE).toInt(), filter)
             }
-
             check(written > 0) { "音频分析没有返回可用采样。" }
-            return TimingPcm(startMs, TARGET_RATE, output.copyOf(written))
+            return TimingPcm(startMs, TARGET_RATE, if (written == expected) output else output.copyOf(written))
         } finally {
             if (stream != 0) runCatching { bass.BASS_StreamFree(stream) }
         }
     }
 
     override fun cancel() {
-        cancelled.set(true)
+        cancellation.incrementAndGet()
     }
 
     override fun close() {
@@ -98,42 +94,46 @@ internal class BassTimingAudioDecoder : TimingAudioDecoder {
         private val bass: BassTimingNative,
         private val stream: Int,
         private val channels: Int,
+        private val radius: Int,
     ) {
         private val raw = FloatArray(READ_FRAMES * channels)
-        private var frames = FloatArray(0)
-        private var baseFrame = 0L
+        private val history = radius * 2 + 1
+        private val frames = FloatArray(history + READ_FRAMES + radius)
+        private var count = history
+        private var baseFrame = -history.toLong()
         private var eof = false
 
         fun ensure(index: Long): Boolean {
-            while (index >= baseFrame + frames.size && !eof) readChunk()
-            return index >= baseFrame && index < baseFrame + frames.size
+            while (index + radius >= baseFrame + count && !eof) readChunk()
+            return index < baseFrame + count
         }
 
-        operator fun get(index: Long): Float = frames[(index - baseFrame).toInt()]
+        fun sample(index: Long, remainder: Int, filter: TimingLowPass?): Float {
+            val center = (index - baseFrame).toInt()
+            if (filter != null) return filter.sample(frames, center, remainder)
+            val left = frames[center]
+            if (remainder == 0 || center + 1 >= count) return left
+            return left + (frames[center + 1] - left) * (remainder.toFloat() / TARGET_RATE)
+        }
 
         private fun readChunk() {
             val bytes = bass.BASS_ChannelGetData(stream, raw, raw.size * Float.SIZE_BYTES)
-            if (bytes <= 0) {
+            val decoded = bytes / Float.SIZE_BYTES / channels
+            if (decoded <= 0) {
                 eof = true
+                frames.fill(0f, count, count + radius)
                 return
             }
-            val decodedFrames = bytes / Float.SIZE_BYTES / channels
-            if (decodedFrames <= 0) {
-                eof = true
-                return
-            }
-
-            val keepPrevious = if (frames.isNotEmpty()) 1 else 0
-            val next = FloatArray(keepPrevious + decodedFrames)
-            if (keepPrevious == 1) next[0] = frames.last()
-            for (frame in 0 until decodedFrames) {
+            // Retain the filter's entire left wing when a sample straddles a decode boundary.
+            frames.copyInto(frames, 0, count - history, count)
+            baseFrame += count - history
+            count = history + decoded
+            for (frame in 0 until decoded) {
                 var sum = 0f
                 val offset = frame * channels
                 for (channel in 0 until channels) sum += raw[offset + channel]
-                next[keepPrevious + frame] = sum / channels
+                frames[history + frame] = sum / channels
             }
-            baseFrame = if (keepPrevious == 1) baseFrame + frames.size - 1 else 0L
-            frames = next
         }
     }
 

@@ -13,7 +13,8 @@ object SpwLyricsEncoder {
         if (source.isInstrumental) return ""
         val document = LyricsTimingOffset.shift(source, delayMs)
         if (document.lines.isEmpty()) return ""
-        if (document.quality == LyricsQuality.PLAIN) {
+        val granularity = document.quality
+        if (granularity == LyricsQuality.PLAIN) {
             return document.lines.asSequence().flatMap { line ->
                 sequenceOf(line.text).filter(String::isNotBlank) + line.secondaryLines(document.romanizationFirst)
             }.joinToString("\n")
@@ -25,7 +26,7 @@ object SpwLyricsEncoder {
                 .forEach { line ->
                     val originalStart = line.startMs?.coerceAtLeast(0) ?: return@forEach
                     val start = displayStart(originalStart, line.effectiveEndMs(), occupiedStarts)
-                    val main = if (document.quality == LyricsQuality.KARAOKE_SYNCED && line.words.isNotEmpty()) {
+                    val main = if (granularity == LyricsQuality.KARAOKE_SYNCED && line.words.isNotEmpty()) {
                         encodeWords(line, start)
                     } else {
                         timestamp(start) + line.text + line.effectiveEndMs()?.takeIf { it > start }?.let(::timestamp).orEmpty()

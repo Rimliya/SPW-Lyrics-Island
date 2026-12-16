@@ -5,6 +5,7 @@ import com.sun.jna.Pointer
 import io.github.solitaire.spwisland.core.*
 import io.github.solitaire.spwisland.platform.SkikoRuntime
 import io.github.solitaire.spwisland.platform.SpoutSender
+import io.github.solitaire.spwisland.platform.SpoutMetrics
 import io.github.solitaire.spwisland.ui.gpu.IslandGpuFrame
 import io.github.solitaire.spwisland.ui.gpu.IslandGpuScene
 import io.github.solitaire.spwisland.ui.gpu.scoped
@@ -165,13 +166,18 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
     private var nextFrame = 0L
     private var lastFrame = 0L
     private var failed = false
-    private var sampleFrames = 0L
-    private var sampleStart = 0L
-    private var maxRenderNs = 0L
-    private val renderSamples = LongArray(1024)
+    private var session = 0L
+    private var metrics: SpoutMetrics? = null
+    private var lowPerformance = false
 
     fun tick(settings: IslandSettings, snapshot: PlaybackSnapshot, levels: FloatArray, now: Long) {
         val wanted = settings.spout.takeIf { it.enabled }
+        if (wanted != configuration || lowPerformance != settings.lowPerformance) {
+            lowPerformance = settings.lowPerformance
+            metrics = null
+            nextFrame = 0
+            lastFrame = 0
+        }
         if (wanted != configuration) {
             configuration = wanted; failed = false; nextFrame = 0; lastFrame = 0
             sender.configure(wanted)
@@ -184,31 +190,27 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
             painter.reset()
         }
         if (wanted == null || failed || !sender.ready || now < nextFrame) return
-        if (!compatibility && sender.nativeFramesFailed) compatibility = true
+        if (!compatibility && sender.nativeFramesFailed) {
+            compatibility = true
+            metrics = null
+        }
         val period = if (settings.lowPerformance) 67_000_000L else 1_000_000_000L / wanted.fps
         nextFrame = if (nextFrame == 0L || now - nextFrame >= period) now + period else nextFrame + period
         val dt = if (lastFrame == 0L) period / 1e9 else ((now - lastFrame) / 1e9).coerceIn(0.0, .1)
         lastFrame = now
+        val start = System.nanoTime()
+        val window = metrics ?: SpoutMetrics(++session, start).also { metrics = it }
+        window.poll(start)?.let { stats ->
+            println(stats.format(if (compatibility) "java2d" else "skia", if (lowPerformance) 15 else wanted.fps))
+        }
+        window.attempt()
         try {
-            val start = System.nanoTime()
             val advance = (presentation ?: SpoutPresentation(report).also { presentation = it })
                 .advance(settings, snapshot, levels, dt, compatibility)
-            if (compatibility) sender.offer(advance.pixels!!)
-            else sender.offerNative { target, width, height -> painter.paint(target, width, height, advance) }
-            val renderNs = System.nanoTime() - start
-            maxRenderNs = maxOf(maxRenderNs, renderNs)
-            renderSamples[(sampleFrames % renderSamples.size).toInt()] = renderNs
-            if (sampleStart == 0L) sampleStart = now
-            sampleFrames++
-            if (now - sampleStart >= 10_000_000_000L) {
-                val samples = renderSamples.copyOf(minOf(sampleFrames.toInt(), renderSamples.size)).sorted()
-                println("[SPW Spout] fps=%.1f frames=%d dropped=%d mode=%s paintMaxMs=%.2f uploadMaxMs=%.2f renderP95Ms=%.2f".format(
-                    sampleFrames * 1e9 / (now - sampleStart), sender.sentFrames, sender.droppedFrames,
-                    if (compatibility) "java2d" else "skia", sender.maxPaintNs / 1e6, sender.maxUploadNs / 1e6,
-                    samples[(samples.size * .95).toInt().coerceAtMost(samples.lastIndex)] / 1e6))
-                sampleFrames = 0; sampleStart = now; maxRenderNs = 0
-            }
+            if (compatibility) sender.offer(advance.pixels!!, window, start)
+            else sender.offerNative(window, start) { target, width, height -> painter.paint(target, width, height, advance) }
         } catch (error: Throwable) {
+            window.error()
             failed = true; sender.configure(null); painter.reset(); report(error)
         }
     }

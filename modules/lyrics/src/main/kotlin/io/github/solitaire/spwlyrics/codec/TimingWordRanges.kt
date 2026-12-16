@@ -16,6 +16,7 @@ internal object TimingWordRanges {
     /** Round absolute boundaries once. Even a very short line must stay inside its source interval. */
     class Initial(private val start: Long, end: Long, private val count: Int) {
         private val duration = end - start
+        init { require(count > 0 && duration >= count) }
         private var index = 0
         private var boundary = start
 

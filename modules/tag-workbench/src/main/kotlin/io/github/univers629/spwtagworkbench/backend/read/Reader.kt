@@ -3,6 +3,7 @@
 
 package io.github.univers629.spwtagworkbench.backend.read
 
+import io.github.solitaire.spwlyricsisland.audio.AudioFileTransactions
 import io.github.univers629.spwtagworkbench.backend.model.CoverArt
 import io.github.univers629.spwtagworkbench.backend.model.TagField
 import io.github.univers629.spwtagworkbench.core.Diag
@@ -168,6 +169,9 @@ internal fun frontCoverArtwork(tag: org.jaudiotagger.tag.Tag?): org.jaudiotagger
  * 只缓存原始字节（UI 层自己解码成位图），保证后端不依赖任何图形类型。
  */
 object CoverStore {
+    private val afterWrite: (String) -> Unit = ::invalidate
+    init { AudioFileTransactions.onChange(afterWrite) }
+
     private const val MAX_ENTRIES = 24
     private const val MAX_BYTES = 64L * 1024L * 1024L
 
@@ -212,6 +216,7 @@ object CoverStore {
         key: String,
         path: String,
     ): ByteArray? {
+        val generation = AudioFileTransactions.generation
         cached(key)?.let { return it }
         if (path.isBlank()) return null
         val file = File(path)
@@ -225,7 +230,9 @@ object CoverStore {
                 Diag.log("cover: 读取失败 ${file.name} ${t.javaClass.simpleName}")
                 null
             }
-        if (bytes != null && bytes.isNotEmpty()) put(key, bytes)
+        if (bytes != null && bytes.isNotEmpty()) synchronized(this) {
+            if (generation == AudioFileTransactions.generation) put(key, bytes)
+        }
         return bytes
     }
 
@@ -270,6 +277,7 @@ object CoverStore {
      * 否则封面首屏解析一首大文件时，其它线程连缓存命中都要排在全局锁后。
      */
     fun readPictures(path: String): List<EmbeddedPicture> {
+        val generation = AudioFileTransactions.generation
         if (path.isBlank()) return emptyList()
         cachedPictures(path)?.let { return it }
         val file = File(path)
@@ -363,7 +371,7 @@ object CoverStore {
         // null = 读取异常，直接返回空
         if (list == null) return emptyList()
         // 读取成功但没有图片是真实结论，照常缓存，避免每次重新解析
-        storePictures(path, list)
+        synchronized(this) { if (generation == AudioFileTransactions.generation) storePictures(path, list) }
         return list
     }
 
@@ -599,7 +607,7 @@ object TrackReader {
             year = field(Id3v2.yearFrameId(major)).ifEmpty { field("TYER") }.ifEmpty { field("TDRC") },
             track = field("TRCK"),
             disc = field("TPOS"),
-            lyrics = tag?.lyrics.orEmpty(),
+            lyrics = tag.lyrics.orEmpty(),
             comment = field("COMM"),
             lyricist = field("TEXT"),
             composer = field("TCOM"),

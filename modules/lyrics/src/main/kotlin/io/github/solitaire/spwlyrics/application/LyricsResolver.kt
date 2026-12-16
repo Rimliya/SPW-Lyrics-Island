@@ -155,17 +155,29 @@ class LyricsResolver(
     }
 
     fun searchManual(query: TrackQuery, keywords: String, source: LyricsSource?,
-        onStatus: (ProviderSearchStatus) -> Unit = {}): List<CandidateScore> {
+        onStatus: (ProviderSearchStatus) -> Unit = {}): List<CandidateScore> =
+        searchManualProgressively(query, keywords, source, Long.MAX_VALUE, onStatus) {}
+
+    internal fun searchManualProgressively(
+        query: TrackQuery, keywords: String, source: LyricsSource?, deadline: Long,
+        onStatus: (ProviderSearchStatus) -> Unit, onRows: (List<CandidateScore>) -> Unit,
+    ): List<CandidateScore> {
         val selected = if (source == null) {
             preferences().sources.filter { it != LyricsSource.LOCAL }.mapNotNull(providers::get)
         } else {
             listOfNotNull(providers[source])
         }
-        return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences()).search(selected, query, keywords, onStatus)
+        return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences())
+            .searchProgressively(selected, query, keywords, deadline, onStatus, onRows)
     }
 
+    internal fun inspectManual(rows: List<LyricsCandidate>, deadline: Long): List<LyricsCandidate> =
+        manualCandidateInspector.inspect(rows.mapNotNull { row ->
+            providers[row.source]?.let { ManualCandidateRequest(it, row) }
+        }, deadline)
+
     fun fetchManual(candidate: LyricsCandidate): ResolvedLyrics? = providers[candidate.source]?.let { provider ->
-        val document = manualCandidateInspector.cached(candidate) ?: fetchDocument(provider, candidate) ?: return@let null
+        val document = manualCandidateInspector.fetch(ManualCandidateRequest(provider, candidate)) ?: return@let null
         resolved(FetchedLyrics(candidate, document))
     }
 

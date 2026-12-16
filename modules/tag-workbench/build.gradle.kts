@@ -25,6 +25,8 @@ java {
 
 kotlin {
     jvmToolchain(25)
+    // Shared transaction and container code has no dependency on either editor's UI.
+    sourceSets.named("main") { kotlin.srcDir("../combined/src/main/kotlin/io/github/solitaire/spwlyricsisland/audio") }
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
         freeCompilerArgs.add("-Xjvm-default=all")
@@ -44,6 +46,7 @@ dependencies {
     compileOnly(libs.coroutines.core)
     compileOnly(libs.skiko.awt)
     compileOnly(libs.jaudiotagger)
+    compileOnly("net.java.dev.jna:jna-platform:${libs.versions.jna.get()}")
     compileOnly(libs.jna) // 宿主自带 JNA，用于 BASS 解码
 
     compileOnly(hostStub.output)
@@ -51,6 +54,7 @@ dependencies {
     // 纯逻辑单元测试（匹配层等），无图形环境依赖
     testImplementation(kotlin("test"))
     testImplementation(libs.jaudiotagger)
+    testImplementation("net.java.dev.jna:jna-platform:${libs.versions.jna.get()}")
     // ebur128 的 JNA 绑定有单元测试：要用真实 JNA + 真实 DLL 验证数值与 EBU 参考一致
     testImplementation(libs.jna)
     // Compose 编译器也作用于 test 编译，需要 runtime 在类路径上

@@ -174,7 +174,8 @@ object Ebur128 {
                     } else {
                         lib.ebur128_sample_peak(state, ch, out)
                     }
-                if (error == 0 && out[0] > peakLinear) peakLinear = out[0]
+                check(error == 0 && out[0].isFinite() && out[0] >= 0.0) { "峰值测量失败" }
+                if (out[0] > peakLinear) peakLinear = out[0]
             }
 
             return Result(

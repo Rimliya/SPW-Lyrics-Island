@@ -82,7 +82,10 @@ internal object TimingTextChecks {
             check(LyricEditTime.parse(word.end) == 1000L + 375 * (i + 1))
         }
         check(result.lines[1].translation == "译文")
-        for (line in result.lines) {
+        // 2 ms cannot contain three non-zero millisecond intervals.
+        check(result.lines.last().words.isEmpty() && result.lines.last().text == "one two three")
+        check("时长不足" in TimingWordPreparation.prepare(base, TimingSplit.ENGLISH_SYLLABLES).message)
+        for (line in result.lines.take(2)) {
             check(line.words.first().start == line.start && line.words.last().end == line.end)
             check(line.words.zipWithNext().all { (a, b) -> a.end == b.start })
         }

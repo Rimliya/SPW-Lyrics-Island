@@ -419,7 +419,7 @@ private fun WideToolbar(
                 label = if (dirty > 0) L10n.t("shell.saveCount", dirty) else L10n.t("shell.save"),
                 accent = if (dirty > 0) palette.accent else null,
                 onClick = { Repo.saveDrafts() },
-                enabled = dirty > 0,
+                enabled = dirty > 0 && !Drafts.saving,
             )
             // 放弃全部草稿：预览制的配套出口。
             // 摘要型动作（源侧回放增益等）只进草稿不落盘，没有这个入口就无法撤销；
@@ -427,7 +427,7 @@ private fun WideToolbar(
             ToolButton(
                 label = L10n.t("shell.discardAll"),
                 onClick = { Repo.discardAllDrafts() },
-                enabled = dirty > 0,
+                enabled = dirty > 0 && !Drafts.saving,
             )
 
             Spacer(Modifier.width(8.dp))

@@ -159,30 +159,31 @@ class TagPatch {
         ): TagPatch {
             val patch = TagPatch()
             for (field in fields) {
-                val value =
-                    when (field) {
-                        TagField.Title -> track.title
-                        TagField.Artist -> track.artist
-                        TagField.Album -> track.album
-                        TagField.AlbumArtist -> track.albumArtist
-                        TagField.Genre -> track.genre
-                        TagField.Year -> track.year
-                        TagField.Track -> track.track
-                        TagField.Disc -> track.disc
-                        TagField.Lyricist -> ""
-                        TagField.Composer -> ""
-                        TagField.Comment -> track.comment
-                        TagField.Lyrics -> track.lyrics
-                        TagField.ReplayGainTrackGain -> track.replayGainTrackGain
-                        TagField.ReplayGainTrackPeak -> track.replayGainTrackPeak
-                        TagField.ReplayGainAlbumGain -> track.replayGainAlbumGain
-                        TagField.ReplayGainAlbumPeak -> track.replayGainAlbumPeak
-                    }
+                val value = track.tagValue(field)
                 if (value.isNotEmpty()) patch.set(field, value)
             }
             return patch
         }
     }
+}
+
+internal fun Track.tagValue(field: TagField): String = when (field) {
+    TagField.Title -> this.title
+    TagField.Artist -> this.artist
+    TagField.Album -> this.album
+    TagField.AlbumArtist -> this.albumArtist
+    TagField.Genre -> this.genre
+    TagField.Year -> this.year
+    TagField.Track -> this.track
+    TagField.Disc -> this.disc
+    TagField.Lyricist -> lyricist
+    TagField.Composer -> composer
+    TagField.Comment -> this.comment
+    TagField.Lyrics -> this.lyrics
+    TagField.ReplayGainTrackGain -> this.replayGainTrackGain
+    TagField.ReplayGainTrackPeak -> this.replayGainTrackPeak
+    TagField.ReplayGainAlbumGain -> this.replayGainAlbumGain
+    TagField.ReplayGainAlbumPeak -> this.replayGainAlbumPeak
 }
 
 /** 封面图片。mime 由文件头嗅探得到，不写死。 */

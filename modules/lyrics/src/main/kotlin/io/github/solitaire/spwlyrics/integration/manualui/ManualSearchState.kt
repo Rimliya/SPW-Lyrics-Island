@@ -40,7 +40,7 @@ internal data class ManualSearchState(
     val delayValue: Int? get() = delayText.toIntOrNull()?.takeIf {
         it in LyricsDelaySettings.MIN_MS..LyricsDelaySettings.MAX_MS
     }
-    val busy: Boolean get() = readingTrack || searching || previewing || mutating
+    val busy: Boolean get() = readingTrack || (searching && selected == null) || previewing || mutating
     val canSearch: Boolean get() = query != null && !readingTrack && !searching && !mutating
     val canMutate: Boolean get() = query != null && !busy && !metadataOnly
 

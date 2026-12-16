@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import io.github.univers629.spwtagworkbench.backend.audio.ReplayGainScanner
+import io.github.univers629.spwtagworkbench.backend.replaygain.ReplayGainService
 import io.github.univers629.spwtagworkbench.backend.audio.Spectrogram
 import io.github.univers629.spwtagworkbench.backend.host.HostBridge
 import io.github.univers629.spwtagworkbench.backend.host.PlaybackSignal
@@ -665,7 +666,7 @@ object Repo {
     private object Epoch {
         private var lyric = 0
         private var cover = 0
-        private var spectrum = 0
+        @Volatile private var spectrum = 0
         private var online = 0
         private var save = 0
 
@@ -755,6 +756,7 @@ object Repo {
     }
 
     fun shutdown() {
+        cancelAnalysis()
         Epoch.invalidateAll()
         // 检索缓存随插件停用清空；命中次数写日志便于确认复用效果
         Diag.log("cache: 命中 ${aggregator.searchCacheHits()} 次，条目 ${aggregator.searchCacheSize()} 条，停用清空")
@@ -961,6 +963,7 @@ object Repo {
     }
 
     private fun showFocused(meta: TrackMeta) {
+        cancelAnalysis()
         Epoch.invalidateAll()
         lines = emptyList()
         editedLines = emptyList()
@@ -983,7 +986,6 @@ object Repo {
         artistSlots = listOf(null, null)
         networkCovers = emptyList()
         networkArtistCovers = emptyList()
-        Spectrogram.cancel()
         spectrogram = SpectrogramState.Idle
         loadLyrics(meta)
         loadCovers(meta)
@@ -1378,7 +1380,8 @@ object Repo {
             }
         val draft = Drafts.draftFor(meta.key)
         return List(artistSlotCount) { index ->
-            val stagedBytes = draft?.artistCovers?.get(index)?.readBytes()
+            val staged = draft?.artistCovers?.get(index)
+            val stagedBytes = staged?.readBytes()
             if (stagedBytes != null && stagedBytes.isNotEmpty()) {
                 val image = Host.decodeImage(stagedBytes)
                 val dim = Host.imageSize(stagedBytes)
@@ -1386,11 +1389,7 @@ object Repo {
                     type = PictureTypeStandard.ARTIST,
                     label = L10n.t("artist.slot", index + 1),
                     description = L10n.t("status2.draft"),
-                    mime = draft
-                        ?.artistCovers
-                        ?.get(index)
-                        ?.mime
-                        .orEmpty(),
+                    mime = staged.mime.orEmpty(),
                     bytes = stagedBytes.size,
                     width = dim.first,
                     height = dim.second,
@@ -1719,12 +1718,13 @@ object Repo {
         }
         spectrumPath = meta.path
         val token = Epoch.nextSpectrum()
+        Spectrogram.cancel()
         if (!meta.hasFile) {
             spectrogram = SpectrogramState.Failed(L10n.t("common.noFile"))
             spectrum = SpectrumState.Failed(L10n.t("common.noFile"))
             return
         }
-        Spectrogram.cancel()
+        val request = Spectrogram.begin()
         spectrogram = SpectrogramState.Working(0f, null, 2, meta.durationMs)
         spectrum = SpectrumState.Running(0f)
         scope.launch {
@@ -1789,14 +1789,34 @@ object Repo {
                         }
                     }
                 },
+                request,
             )
         }
     }
 
     /** 取消频谱渲染（切歌 / 离页时调用）。 */
     fun cancelSpectrum() {
+        Epoch.nextSpectrum()
         Spectrogram.cancel()
+        spectrum = SpectrumState.Idle
         spectrogram = SpectrogramState.Idle
+    }
+
+    private val gainRequest = java.util.concurrent.atomic.AtomicLong()
+    private var gainBusy: Status? = null
+
+    fun cancelReplayGain() {
+        gainRequest.incrementAndGet()
+        if (replayGainState is GainState.Measuring) {
+            replayGainState = GainState.Idle
+            if (status === gainBusy) clearStatus()
+        }
+        gainBusy = null
+    }
+
+    fun cancelAnalysis() {
+        if (spectrogram is SpectrogramState.Working) cancelSpectrum()
+        cancelReplayGain()
     }
 
     // ── 播放控制 ─────────────────────────────────────────────────────────────
@@ -1952,43 +1972,37 @@ object Repo {
      * **只测不写**：写入必须由 [applyMeasuredReplayGain] 显式触发。
      */
     fun prepareReplayGain() {
-        val meta = focused()
-        if (!meta.hasFile) {
-            replayGainExisting = ReplayGainValues()
-            replayGainMeasured = null
-            replayGainState = GainState.Idle
-            return
-        }
-        refreshReplayGain()
-        // 已有数据时跳过测量
-        if (replayGainExisting.present) return
-        if (replayGainState is GainState.Measuring) return
-        measureReplayGain()
+        if (replayGainState !is GainState.Measuring) readReplayGain(measureMissing = true)
     }
 
-    /** 读当前曲目文件里已有的 ReplayGain 值（切歌 / 写完标签后调用）。 */
-    fun refreshReplayGain() {
+    fun refreshReplayGain() = readReplayGain(measureMissing = false)
+
+    private fun readReplayGain(measureMissing: Boolean) {
         val meta = focused()
+        val request = gainRequest.incrementAndGet()
         if (!meta.hasFile) {
             replayGainExisting = ReplayGainValues()
             replayGainMeasured = null
             replayGainState = GainState.Idle
             return
         }
-        // 读失败（文件被宿主短时占用 / 共享目录抖动）时**保留上一次的值**：
-        // 清成空会让刚写入成功的曲目显示为未写入。
-        val trackFile =
-            runCatching { Tags.read(meta.path) }.getOrElse { t ->
-                Diag.log("replaygain: 读标签失败 ${meta.path.substringAfterLast('\\')} ${t.javaClass.simpleName}")
-                null
-            } ?: return
-        replayGainExisting =
-            ReplayGainValues(
-                trackGain = trackFile.replayGainTrackGain,
-                trackPeak = trackFile.replayGainTrackPeak,
-                albumGain = trackFile.replayGainAlbumGain,
-                albumPeak = trackFile.replayGainAlbumPeak,
-            )
+        scope.launch {
+            if (gainRequest.get() != request) return@launch
+            val disk = runCatching { Tags.read(meta.path) }.getOrNull()
+            postOnMain {
+                if (gainRequest.get() != request || focused().key != meta.key || focused().path != meta.path) return@postOnMain
+                // A temporary read failure must not clear an existing display or trigger a write.
+                if (disk != null) {
+                    replayGainExisting = ReplayGainValues(
+                        disk.replayGainTrackGain, disk.replayGainTrackPeak,
+                        disk.replayGainAlbumGain, disk.replayGainAlbumPeak,
+                    )
+                }
+                if (measureMissing && !replayGainExisting.present && replayGainMeasured?.path != meta.path) {
+                    measureReplayGain()
+                }
+            }
+        }
     }
 
     /**
@@ -2038,7 +2052,7 @@ object Repo {
             )
             return
         }
-        val gain = best.gainDb ?: return
+        val gain = best.gainDb?.takeIf { it.isFinite() } ?: return
         val key = meta.key
         val gainText = ReplayGainScanner.formatGain(gain.toDouble())
         val peakText = best.gainPeak?.let { ReplayGainScanner.formatPeak(it.toDouble()) }.orEmpty()
@@ -2071,20 +2085,38 @@ object Repo {
             return
         }
         if (replayGainState is GainState.Measuring) return
+        val request = gainRequest.incrementAndGet()
         val path = meta.path
         val key = meta.key
         replayGainMeasured = null
         replayGainState = GainState.Measuring(0f)
-        postStatus(Status(L10n.t("status.measuring", meta.title.ifBlank { meta.path.substringAfterLast('\\') }), Status.Kind.Busy))
+        gainBusy = Status(L10n.t("status.measuring", meta.title.ifBlank { meta.path.substringAfterLast('\\') }), Status.Kind.Busy)
+        postStatus(gainBusy)
 
         scope.launch {
-            val scan =
-                ReplayGainScanner.scan(path, truePeak = false) { progress ->
-                    postOnMain { if (focused().key == key) replayGainState = GainState.Measuring(progress) }
+            var lastPosted: Long? = null
+            val result = ReplayGainService.scanTrackTimed(
+                path, write = false, refreshHost = false, isActive = { gainRequest.get() == request },
+            ) { progress ->
+                val now = System.nanoTime()
+                if (lastPosted?.let { now - it >= 66_000_000L } != false) {
+                    lastPosted = now
+                    postOnMain {
+                        if (gainRequest.get() == request && focused().key == key && replayGainState is GainState.Measuring) {
+                            replayGainState = GainState.Measuring(progress)
+                        }
+                    }
                 }
+            }
+            val scan = result.scan
             postOnMain {
-                // 测完时用户可能已经切歌，结果不该落到别的曲目上
-                if (focused().key != key) return@postOnMain
+                if (gainRequest.get() != request || focused().key != key || focused().path != path) return@postOnMain
+                gainBusy = null
+                if (result.cancelled) {
+                    replayGainState = GainState.Idle
+                    postStatus(Status(L10n.t("status2.cancelled"), Status.Kind.Warn))
+                    return@postOnMain
+                }
                 if (scan.ok) {
                     replayGainMeasured = scan
                     replayGainState = GainState.Measured(scan)
@@ -2106,7 +2138,7 @@ object Repo {
     fun applyMeasuredReplayGain() {
         val meta = focused()
         val scan = replayGainMeasured
-        if (scan == null || !scan.ok) {
+        if (scan == null || !scan.ok || scan.path != meta.path) {
             postStatus(Status(L10n.t("status.measureFirst"), Status.Kind.Warn))
             return
         }
@@ -2115,6 +2147,7 @@ object Repo {
             return
         }
         val key = meta.key
+        cancelReplayGain()
         scope.launch {
             val result =
                 Tags.writeReplayGain(
@@ -2125,6 +2158,7 @@ object Repo {
                     ),
                 )
             postOnMain {
+                if (focused().key != key || focused().path != meta.path) return@postOnMain
                 postStatus(Status(result.message, if (result.ok) Status.Kind.Ok else Status.Kind.Error))
                 if (result.ok) {
                     // 刚写进去的值直接落到界面状态：不依赖回读，
@@ -2154,9 +2188,11 @@ object Repo {
             return
         }
         val key = meta.key
+        cancelReplayGain()
         scope.launch {
             val result = Tags.clearReplayGain(meta.path)
             postOnMain {
+                if (focused().key != key || focused().path != meta.path) return@postOnMain
                 postStatus(Status(result.message, if (result.ok) Status.Kind.Ok else Status.Kind.Error))
                 if (result.ok) {
                     replayGainMeasured = null
@@ -3305,6 +3341,7 @@ object Repo {
             )
         withContext(Dispatchers.Main) {
             if (focused().key == meta.key) {
+                Drafts.observe(meta.key, fresh)
                 selected = updated
                 if (reloadContent) {
                     loadLyrics(updated)
@@ -3571,7 +3608,8 @@ object Repo {
 
     /**     * 保存全部草稿。     *     * 顺序固定：释放音频引擎 → 逐个写文件 → 刷新音乐库 → 重载当前播放歌词 → 清草稿。     * 单首失败不中断，失败的保留脏标记供重试。     */
     fun saveDrafts() {
-        val keys = Drafts.dirtyKeys
+        val snapshots = Drafts.beginSave() ?: return
+        val keys = snapshots.keys
         if (keys.isEmpty()) {
             postStatus(Status(L10n.t("status.nothingToSave"), Status.Kind.Warn))
             return
@@ -3600,85 +3638,33 @@ object Repo {
                     failures += L10n.t("status.fileNoWritable", meta.title.ifBlank { key })
                     continue
                 }
-                val draft = Drafts.draftFor(key)
-                if (draft == null || draft.isEmpty) {
-                    withContext(Dispatchers.Main) { Drafts.markSaved(key) }
-                    continue
-                }
+                val draft = snapshots.getValue(key)
                 val patch = TagPatch()
                 for ((field, value) in draft.fields) patch.set(field, value)
                 draft.lyrics?.let {
                     patch.set(TagField.Lyrics, it)
                 }
                 val backend = Track(id = meta.id, path = meta.path)
-                // 只有当真有封面草稿时才读回字节：没有就传 null，
-                // 免得白白把原封面读进内存又原样写回去。
-                val coverArt =
-                    draft.cover?.readBytes()?.let {
-                        io.github.univers629.spwtagworkbench.backend.read.CoverMime
-                            .asCover(it)
+                fun DraftImage.requireCover(): CoverArt =
+                    checkNotNull(readBytes()?.let(CoverMime::asCover)) { "草稿图片丢失或无法读取，已停止保存。" }
+
+                val outcome = try {
+                    val slots = draft.artistCovers.mapValues { (index, image) ->
+                        image.requireCover().copy(description = ArtistSlotMark.description(index))
                     }
-                // 艺术家图（两个槽位各一张，都是 type=8）：必须和字段一起写进同一趟，
-                // 分两次写会在第二次把第一次的清掉。
-                //
-                // **按两个槽位的最终状态重建**：草稿里有的用草稿，没改的槽位沿用文件里的原图。
-                // 只提交一张会丢掉另一张，等于清空未改动的槽位。
-                //
-                // 每张都写 `SPW-ARTIST-N` 描述：ID3v2 要求同标签多图描述互不相同，
-                // 读取时也按描述把图归回原来的槽位。
-                val existingArtistPics =
-                    runCatching {
-                        CoverStore
-                            .readPictures(meta.path)
-                            .filter { it.type == PictureTypeStandard.ARTIST }
-                    }.getOrDefault(emptyList())
-                val unmarkedPics =
-                    existingArtistPics.filter { ArtistSlotMark.indexOf(it.description) == null }.toMutableList()
-                val existingBySlot =
-                    List(artistSlotCount) { index ->
-                        existingArtistPics.firstOrNull { ArtistSlotMark.indexOf(it.description) == index }
-                            ?: unmarkedPics.removeFirstOrNull()
-                    }
-                val artistArts =
-                    List(artistSlotCount) { index ->
-                        val staged = draft.artistCovers[index]?.readBytes()
-                        if (staged != null && staged.isNotEmpty()) {
-                            CoverMime.asCover(staged)?.copy(description = ArtistSlotMark.description(index))
-                        } else {
-                            existingBySlot[index]?.let { pic ->
-                                CoverArt(
-                                    bytes = pic.bytes,
-                                    mime = pic.mime,
-                                    description =
-                                        pic.description.ifBlank { ArtistSlotMark.description(index) },
-                                )
-                            }
-                        }
-                    }.filterNotNull()
-                // **只在确实有内容时才发这一次写入**。
-                // write() 对「patch 空且没有封面」返回失败（"没有要写入的字段"），
-                // 若照发不误，「只改艺术家图」会被这次空写入判成失败。
-                val hasPrimary = !patch.isEmpty || coverArt != null || artistArts.isNotEmpty()
-                val outcome =
-                    if (hasPrimary) {
-                        AudioTagWriter.write(
-                            track = backend,
-                            patch = patch,
-                            cover = coverArt,
-                            artistCovers = artistArts,
-                            refreshHost = false,
-                        )
-                    } else {
-                        WriteOutcome(path = backend.path, ok = true, message = L10n.t("status.noChange"))
-                    }
+                    AudioTagWriter.writeDraft(backend, patch, draft.cover?.requireCover(), slots, Drafts.original(key))
+                } catch (error: Exception) {
+                    WriteOutcome.failure(backend.path, error.message.orEmpty())
+                }
                 if (outcome.ok) {
                     ok++
-                    withContext(Dispatchers.Main) { Drafts.markSaved(key) }
+                    val fresh = runCatching { Tags.read(meta.path) }.getOrNull()
+                    withContext(Dispatchers.Main) { Drafts.markSaved(key, draft, fresh) }
                 } else {
                     // 必须落日志：这条失败原先只进状态栏，排查时只能靠猜
                     Diag.log(
                         "save fail: ${meta.path.substringAfterLast('\\')} -> ${outcome.message}" +
-                            "（字段=${patch.entries.size} 艺术家图=${artistArts.size} 张）",
+                            "（字段=${patch.entries.size} 艺术家图=${draft.artistCovers.size} 张）",
                     )
                     failures += "${meta.path.substringAfterLast('\\')}：${outcome.message}"
                 }
@@ -3708,7 +3694,7 @@ object Repo {
                 )
                 lastSaveFailures = failures
             }
-        }
+        }.invokeOnCompletion { Drafts.endSave() }
     }
 
     /** 顶栏的联网状态短标签。 */

@@ -18,6 +18,14 @@ import java.awt.Window
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 
+private const val OVERLAY_CACHE_BYTES = 32L * 1024 * 1024
+
+/** Bound the desktop overlay's Skia cache without changing SPW, other windows or a stricter limit. */
+internal fun SkiaLayerProperties.forIslandWindow(onWindows: Boolean): SkiaLayerProperties {
+    if (!onWindows || gpuResourceCacheLimit in 0L..OVERLAY_CACHE_BYTES) return this
+    return copy(gpuResourceCacheLimit = OVERLAY_CACHE_BYTES)
+}
+
 /** Owns the native GPU layer, bounded vector cache and input bridge for one overlay. */
 internal class IslandGpuRenderer(private val owner: Window, private val surface: IslandSurface,
                                   private val report: (Throwable) -> Unit) : AutoCloseable {
@@ -51,9 +59,13 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
         try {
             SkikoRuntime.load()
             val painter = IslandGpuScene().also { scene = it }
-            val created = SkiaLayer(isVsyncEnabled = true, isVsyncFramelimitFallbackEnabled = true,
+            val options = SkiaLayerProperties(
+                isVsyncEnabled = true,
+                isVsyncFramelimitFallbackEnabled = true,
                 frameBuffering = FrameBuffering.DOUBLE,
-                renderApi = requiredRenderApi)
+                renderApi = requiredRenderApi,
+            )
+            val created = SkiaLayer(properties = options.forIslandWindow(Platform.isWindows()))
             layer = created
             val gpu = if (Platform.isWindows()) WindowsGpuTextureImport(created).also { textureImport = it } else null
             created.transparency = true

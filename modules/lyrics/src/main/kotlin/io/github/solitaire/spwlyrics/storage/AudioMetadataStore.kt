@@ -1,6 +1,8 @@
 package io.github.solitaire.spwlyrics.storage
 
 import io.github.solitaire.spwlyrics.domain.AudioMetadata
+import io.github.solitaire.spwlyricsisland.audio.AudioFileTransactions
+import io.github.solitaire.spwlyricsisland.audio.ContainerTextTags
 import io.github.solitaire.spwlyrics.domain.AudioMetadataField
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.audio.mp3.MP3File
@@ -22,7 +24,7 @@ internal interface AudioMetadataStore {
     fun save(original: AudioMetadataSnapshot, edited: AudioMetadata): AudioMetadataSaved
 }
 
-/** Verify edits in system temporary storage, then commit or roll back the original file. */
+/** Verify edits on the same volume, then commit or roll back the original file. */
 internal class FileAudioMetadataStore : AudioMetadataStore {
     override fun read(path: Path): AudioMetadataSnapshot {
         val target = path.toRealPath()
@@ -42,15 +44,26 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
         return AudioMetadataSnapshot(target, before, metadata)
     }
 
-    @Synchronized
     override fun save(original: AudioMetadataSnapshot, edited: AudioMetadata): AudioMetadataSaved {
+        val fields = AudioMetadataField.entries.filter { edited[it] != original.metadata[it] }.mapTo(mutableSetOf()) { it.name.replace("_", "") }
+        if (edited.lyrics != original.metadata.lyrics) fields += "LYRICS"
+        if (edited.artwork != original.metadata.artwork) fields += "ARTWORK"
+        return AudioFileTransactions.edit(original.path, fields) { target, stamp ->
+            check(target == original.path) { "歌曲路径已改变，请重新读取。" }
+            saveLocked(original, edited, stamp)
+        }
+    }
+
+    private fun saveLocked(original: AudioMetadataSnapshot, edited: AudioMetadata, stamp: AudioFileTransactions.Stamp): AudioMetadataSaved {
         val target = original.path
         require(edited != original.metadata) { "没有需要写入的修改。" }
         require(edited.lyrics.length <= 4_000_000) { "歌词过大，最多支持 400 万字符。" }
         ensureUnchanged(original)
+        // Compare the actual tags even if another editor preserved length and modification time.
+        check(read(target).metadata == original.metadata) { "歌曲标签或图片已在其他位置被修改，请重新读取后确认。" }
         // Windows' ACL-based write check can disagree with an actual open on SMB shares.
         AudioTagFileCommit.openForWrite(target).use { }
-        val workspace = AudioTagWorkspace(extension(target))
+        val workspace = AudioTagWorkspace(target)
         val stage = workspace.stage
         try {
             Files.copy(target, stage, COPY_ATTRIBUTES)
@@ -60,7 +73,8 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
             if (audio is MP3File && !audio.hasID3v2Tag() && audio.hasID3v1Tag()) {
                 audio.setID3v2Tag(ID3v24Tag(audio.iD3v1Tag))
             }
-            val tag = audio.tagOrCreateAndSetDefault
+            val container = audio.tagOrCreateAndSetDefault
+            val tag = ContainerTextTags.writable(container)
             val changed = AudioMetadataField.entries.filter { edited[it] != original.metadata[it] }
             changed.forEach { field ->
                 val value = edited[field]
@@ -75,7 +89,10 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
             val lyricsChanged = edited.lyrics != original.metadata.lyrics
             if (lyricsChanged) EmbeddedLyricsTags.write(tag, edited.lyrics)
             if (edited.artwork != original.metadata.artwork) AudioArtworkTags.write(tag, edited.artwork)
+            val textEdits = changed.associate { it.key() to edited[it].substringBefore('\n') }
+            ContainerTextTags.syncInfo(container, textEdits)
             audio.commit()
+            ContainerTextTags.syncAiff(stage.toFile(), container, textEdits)
             val verified = read(stage).metadata
             check(changed.all { verified[it] == edited[it] } && verified.lyrics == edited.lyrics &&
                 AudioArtworkTags.matches(edited.artwork, verified.artwork)) {
@@ -84,7 +101,8 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
             ensureUnchanged(original)
             Files.copy(target, workspace.recovery, COPY_ATTRIBUTES)
             ensureUnchanged(original)
-            val saved = AudioTagFileCommit.commit(stage, target, workspace.recovery, { ensureUnchanged(original) }) {
+            stamp.prepare(stage)
+            val saved = AudioTagFileCommit.commit(stage, target, workspace.recovery, { stamp.verify(target) }) {
                 read(target).also { snapshot ->
                     check(changed.all { snapshot.metadata[it] == edited[it] } && snapshot.metadata.lyrics == edited.lyrics &&
                         AudioArtworkTags.matches(edited.artwork, snapshot.metadata.artwork)) {
@@ -92,6 +110,7 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
                     }
                 }
             }
+            AudioFileTransactions.changed(target)
             return AudioMetadataSaved(saved, workspace.recycle())
         } catch (error: Exception) {
             val leftover = if (error is AudioTagRollbackFailure) "" else workspace.recycle()

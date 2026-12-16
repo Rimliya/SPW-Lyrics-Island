@@ -221,6 +221,12 @@ object PluginRuntime {
             override fun currentQuery() = PluginRuntime.currentQuery()
             override fun search(query: TrackQuery, keywords: String, source: LyricsSource?, onStatus: (ProviderSearchStatus) -> Unit) =
                 checkNotNull(coordinator) { "歌词搜索尚未启用。" }.searchManual(query, keywords, source, onStatus)
+            override fun searchProgressively(
+                query: TrackQuery, keywords: String, source: LyricsSource?, deadline: Long,
+                onStatus: (ProviderSearchStatus) -> Unit, onRows: (List<io.github.solitaire.spwlyrics.domain.CandidateScore>) -> Unit,
+            ) = checkNotNull(coordinator).searchManualProgressively(query, keywords, source, deadline, onStatus, onRows)
+            override fun inspect(rows: List<LyricsCandidate>, deadline: Long) =
+                coordinator?.inspectManual(rows, deadline).orEmpty()
             override fun preview(candidate: LyricsCandidate) = coordinator?.preview(candidate)
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
             override fun defaultContent() = settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT

@@ -11,7 +11,12 @@ import io.github.univers629.spwtagworkbench.backend.model.Track
 import io.github.univers629.spwtagworkbench.backend.model.WriteOutcome
 import io.github.univers629.spwtagworkbench.backend.read.ApeV2
 import io.github.univers629.spwtagworkbench.backend.read.ContainerKind
+import io.github.solitaire.spwlyricsisland.audio.AudioFileTransactions
+import io.github.solitaire.spwlyricsisland.audio.ContainerTextTags
+import io.github.univers629.spwtagworkbench.backend.model.ArtistSlotMark
+import io.github.univers629.spwtagworkbench.backend.model.tagValue
 import io.github.univers629.spwtagworkbench.backend.read.CoverStore
+import io.github.univers629.spwtagworkbench.backend.read.TrackReader
 import io.github.univers629.spwtagworkbench.backend.read.DffTags
 import io.github.univers629.spwtagworkbench.backend.read.Id3v2
 import io.github.univers629.spwtagworkbench.backend.read.JtUserFields
@@ -44,9 +49,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
-import java.nio.file.attribute.FileTime
 
 object AudioTagWriter {
     /** ID3v2 APIC / FLAC PICTURE 的 Front Cover（专辑封面）。 */
@@ -87,10 +92,117 @@ object AudioTagWriter {
         artistCovers: List<CoverArt> = emptyList(),
         refreshHost: Boolean = true,
         reloadLyricsForId: String? = null,
+    ): WriteOutcome = coordinatedWrite(
+        track, patch, cover, coverType, artistCovers, refreshHost, reloadLyricsForId,
+    )
+
+    internal fun writeDraft(
+        track: Track,
+        patch: TagPatch,
+        cover: CoverArt?,
+        slots: Map<Int, CoverArt>,
+        original: Track?,
+    ): WriteOutcome = coordinatedWrite(
+        track, patch, cover, PICTURE_FRONT_COVER, emptyList(), false, null, slots, original,
+    )
+
+    internal fun writeMeasured(
+        track: Track,
+        patch: TagPatch,
+        refreshHost: Boolean,
+        isActive: () -> Boolean,
+    ): WriteOutcome = coordinatedWrite(
+        track, patch, null, PICTURE_FRONT_COVER, emptyList(), refreshHost, null, isActive = isActive,
+    )
+
+    private fun coordinatedWrite(
+        track: Track,
+        patch: TagPatch,
+        cover: CoverArt?,
+        coverType: Int,
+        artistCovers: List<CoverArt>,
+        refreshHost: Boolean,
+        reloadLyricsForId: String?,
+        slots: Map<Int, CoverArt> = emptyMap(),
+        original: Track? = null,
+        isActive: () -> Boolean = { true },
     ): WriteOutcome {
         val path = track.path
         if (path.isBlank()) return WriteOutcome.failure(path, L10n.t("write.noPath"))
-        val target = File(path)
+        val changes = TagPatch.of(*patch.entries.toTypedArray())
+        val fields = changes.entries.mapTo(mutableSetOf()) { it.first.name.uppercase() }
+        if (cover != null || artistCovers.isNotEmpty() || slots.isNotEmpty()) fields += "ARTWORK"
+        return try {
+            changes.entries.forEach { (field, text) ->
+                if (field.isReplayGain && text.isNotBlank()) {
+                    val peak = field.tagKey.endsWith("_PEAK")
+                    val number = (if (peak) text else text.replace(Regex("(?i)dB$"), "").trim()).toDoubleOrNull()
+                    require(number != null && number.isFinite() && (!peak || number >= 0.0)) {
+                        "${field.label}必须是有限数值，峰值不能为负。"
+                    }
+                }
+            }
+            AudioFileTransactions.edit(File(path).toPath(), fields) { real, stamp ->
+                check(isActive()) { "测量已取消。" }
+                if (original != null) {
+                    check(File(original.path).toPath().toRealPath() == real) { "歌曲路径已变更，请重新选择歌曲。" }
+                    val disk = checkNotNull(TrackReader.readFile(real.toString())) { "无法读取最新标签，草稿已保留。" }
+                    for ((field, value) in changes.entries) {
+                        val current = disk.tagValue(field).trim()
+                        val was = original.tagValue(field).trim()
+                        check(current == was || current == value) {
+                            "${field.label}已在别处从「${was.take(32)}」改为「${current.take(32)}」，请重新确认草稿。"
+                        }
+                    }
+                }
+                val pictures = if (slots.isEmpty()) artistCovers else mergeArtistSlots(real, slots)
+                writeLocked(path, real.toFile(), stamp, changes, cover, coverType, pictures, refreshHost, reloadLyricsForId, isActive)
+            }
+        } catch (error: Exception) {
+            WriteOutcome.failure(path, describe(error))
+        }
+    }
+
+    /** Legacy unmarked pictures fill only vacant slots. Preserve every other picture and its descriptor. */
+    private fun mergeArtistSlots(path: Path, slots: Map<Int, CoverArt>): List<CoverArt> {
+        val file = path.toFile()
+        val kind = ContainerKind.detect(file)
+        val pictures = if (kind in setOf(ContainerKind.DFF, ContainerKind.AAC, ContainerKind.OPUS) || kind.isApeV2) {
+            CoverStore.invalidate(path.toString())
+            CoverStore.readPictures(path.toString()).filter { it.type == PICTURE_ARTIST }
+                .map { CoverArt(it.bytes, it.mime, it.description) }
+        } else {
+            AudioFileIO.read(file).tag?.artworkList.orEmpty().filter { it.pictureType == PICTURE_ARTIST }
+                .map { art ->
+                    check(!art.isLinked && art.binaryData?.isNotEmpty() == true) { "无法完整读取原有艺术家图，已停止写入。" }
+                    CoverArt(art.binaryData, art.mimeType.orEmpty(), art.description.orEmpty())
+                }
+        }.toMutableList()
+        val spare = pictures.indices.filter { ArtistSlotMark.indexOf(pictures[it].description) == null }.iterator()
+        val indices = (0..1).associateWith { slot ->
+            pictures.indices.firstOrNull { ArtistSlotMark.indexOf(pictures[it].description) == slot }
+                ?: if (spare.hasNext()) spare.next() else null
+        }
+        for ((slot, image) in slots.toSortedMap()) {
+            require(slot in indices) { "艺术家图槽位无效。" }
+            val index = indices[slot]
+            if (index == null) pictures += image else pictures[index] = image
+        }
+        return pictures
+    }
+
+    private fun writeLocked(
+        path: String,
+        target: File,
+        stamp: AudioFileTransactions.Stamp,
+        patch: TagPatch,
+        cover: CoverArt?,
+        coverType: Int,
+        artistCovers: List<CoverArt>,
+        refreshHost: Boolean,
+        reloadLyricsForId: String?,
+        isActive: () -> Boolean,
+    ): WriteOutcome {
         if (!target.isFile) return WriteOutcome.failure(path, L10n.t("write.fileMissing"))
         // **不做 canWrite() 硬拦截**：Windows 的 canWrite 走 access 检查，
         // 在映射盘 / 网络共享 / 虚拟机共享目录上会误报只读（文件本身可写）。
@@ -205,13 +317,7 @@ object AudioTagWriter {
             // 5. 落盘 + 替换
             // 原文件若是只读属性，Windows 连删除/改名都会拒绝：先临时去掉，
             // 写完由 restoreAttributes 按快照还原。
-            if (attributes?.readOnly == true) makeWritable(targetPath)
-            try {
-                replaceFile(temp, targetPath)
-            } catch (error: Exception) {
-                if (attributes?.readOnly == true) runCatching { Files.setAttribute(targetPath, "dos:readonly", true) }
-                throw error
-            }
+            replaceVerified(temp, targetPath, stamp, attributes?.readOnly == true, isActive)
             replaced = true
 
             // 6. 还原属性
@@ -219,7 +325,7 @@ object AudioTagWriter {
 
             // 7. 清读缓存：单图 / 多图 / 标签三处缓存都要失效，
             //    否则保存后界面仍按旧缓存显示旧图（写入成功但看不到变化）。
-            CoverStore.invalidate(path)
+            AudioFileTransactions.changed(targetPath, path)
 
             var refreshed = false
             var reloaded = false
@@ -277,14 +383,12 @@ object AudioTagWriter {
      * 这类位置的目录通常可写，但标签写入仍被拒绝。
      * 写完后由 [restoreAttributes] 按快照把只读还原回去。
      */
-    private fun makeWritable(path: Path) {
-        runCatching {
-            val view = Files.getFileAttributeView(path, DosFileAttributeView::class.java) ?: return
-            if (!view.readAttributes().isReadOnly) return
-            view.setReadOnly(false)
-            Diag.log("write: 临时去掉只读属性 ${path.fileName}")
-        }
-    }
+    private fun makeWritable(path: Path): Boolean = runCatching {
+        val view = Files.getFileAttributeView(path, DosFileAttributeView::class.java) ?: return false
+        if (!view.readAttributes().isReadOnly) return false
+        view.setReadOnly(false)
+        true
+    }.getOrDefault(false)
 
     // ── 写入 ────────────────────────────────────────────────────────────────
 
@@ -296,7 +400,8 @@ object AudioTagWriter {
         artistCovers: List<CoverArt> = emptyList(),
     ) {
         val audio = AudioFileIO.read(file)
-        val tag = alignId3Tag(audio)
+        val container = alignId3Tag(audio)
+        val tag = ContainerTextTags.writable(container)
 
         for ((field, value) in patch.entries) {
             if (field.isReplayGain) {
@@ -325,7 +430,10 @@ object AudioTagWriter {
         }
 
         applyId3Encoding(tag)
+        val textEdits = patch.entries.filterNot { it.first.isReplayGain }.associate { fieldKey(it.first) to it.second }
+        ContainerTextTags.syncInfo(container, textEdits)
         AudioFileIO.write(audio)
+        ContainerTextTags.syncAiff(file, container, textEdits)
     }
 
     /**
@@ -505,7 +613,7 @@ object AudioTagWriter {
             if (bytes == null || bytes.isEmpty()) {
                 throw IOException(L10n.t("write.verifyPictureMissing", "type=$coverType"))
             }
-            if (bytes.size != cover.bytes.size) {
+            if (!bytes.contentEquals(cover.bytes)) {
                 throw IOException(L10n.t("write.verifyPictureSize", "type=$coverType", bytes.size, cover.bytes.size))
             }
         }
@@ -518,9 +626,12 @@ object AudioTagWriter {
                 } catch (_: Throwable) {
                     emptyList()
                 }
-            val sizes = artworks.mapNotNull { artworkBytes(it)?.size }
+            val remaining = artworks.toMutableList()
             for (art in artistCovers) {
-                if (sizes.none { it == art.bytes.size }) {
+                val match = remaining.indexOfFirst {
+                    artworkBytes(it)?.contentEquals(art.bytes) == true && it.description.orEmpty() == art.description
+                }
+                if (match >= 0) remaining.removeAt(match) else {
                     throw IOException(L10n.t("write.verifyArtistMissing", PICTURE_ARTIST, art.bytes.size))
                 }
             }
@@ -1091,7 +1202,7 @@ object AudioTagWriter {
                 tag.item(ApeV2.Key.COVER_FRONT)
                     ?: throw IOException(L10n.t("write.verifyPictureMissing", "APEv2"))
             val bytes = ApeV2.coverBytes(item.value)
-            if (bytes.size != cover.bytes.size) {
+            if (!bytes.contentEquals(cover.bytes)) {
                 throw IOException(L10n.t("write.verifyPictureSize", "APEv2", bytes.size, cover.bytes.size))
             }
         }
@@ -1099,10 +1210,38 @@ object AudioTagWriter {
 
     // ── 文件替换与属性 ──────────────────────────────────────────────────────
 
+    internal fun replaceVerified(
+        temp: Path,
+        target: Path,
+        stamp: AudioFileTransactions.Stamp,
+        readOnly: Boolean,
+        isActive: () -> Boolean = { true },
+    ) {
+        stamp.prepare(temp)
+        var cleared = false
+        try {
+            replaceFile(temp, target) {
+                stamp.verify(target)
+                check(isActive()) { "测量已取消，原件未替换。" }
+                if (readOnly) cleared = makeWritable(target)
+            }
+        } catch (error: Exception) {
+            // Never apply the old DOS flags to a file installed by another program.
+            if (cleared) runCatching {
+                val current = Files.readAttributes(target, BasicFileAttributes::class.java)
+                if (current.fileKey() == stamp.key && current.size() == stamp.size && current.lastModifiedTime() == stamp.modified) {
+                    Files.setAttribute(target, "dos:readonly", true)
+                }
+            }
+            throw error
+        }
+    }
+
     /** A failed flush or atomic move must leave the user's original in place. */
-    internal fun replaceFile(temp: Path, target: Path) {
+    internal fun replaceFile(temp: Path, target: Path, beforeMove: () -> Unit = {}) {
         try {
             FileChannel.open(temp, StandardOpenOption.WRITE).use { it.force(true) }
+            beforeMove()
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (error: IOException) {
             throw IOException(L10n.t("write.replaceFailed", describe(error)), error)
@@ -1110,7 +1249,6 @@ object AudioTagWriter {
     }
 
     private data class Attributes(
-        val lastModified: FileTime,
         val readOnly: Boolean,
         val hidden: Boolean,
         val system: Boolean,
@@ -1119,13 +1257,12 @@ object AudioTagWriter {
 
     private fun snapshotAttributes(path: Path): Attributes? =
         try {
-            val lastModified = Files.getLastModifiedTime(path)
             val view = Files.getFileAttributeView(path, DosFileAttributeView::class.java)
             if (view == null) {
-                Attributes(lastModified, false, false, false, false)
+                Attributes(false, false, false, false)
             } else {
                 val attrs: DosFileAttributes = view.readAttributes()
-                Attributes(lastModified, attrs.isReadOnly, attrs.isHidden, attrs.isSystem, attrs.isArchive)
+                Attributes(attrs.isReadOnly, attrs.isHidden, attrs.isSystem, attrs.isArchive)
             }
         } catch (_: Throwable) {
             null
@@ -1144,7 +1281,6 @@ object AudioTagWriter {
                 view.setSystem(attributes.system)
                 view.setArchive(attributes.archive)
             }
-            Files.setLastModifiedTime(path, attributes.lastModified)
             if (view != null) view.setReadOnly(attributes.readOnly)
         } catch (t: Throwable) {
             Diag.log("restoreAttributes: 还原属性失败 ${t.javaClass.simpleName}")
@@ -1235,7 +1371,23 @@ object AudioTagWriter {
         expectedType: Int = -1,
         expectedSize: Int = -1,
     ): WriteOutcome {
-        val target = File(path)
+        return try {
+            AudioFileTransactions.edit(File(path).toPath(), setOf("ARTWORK")) { real, stamp ->
+                removePictureLocked(real.toFile(), stamp, path, index, expectedType, expectedSize)
+            }
+        } catch (error: Exception) {
+            WriteOutcome.failure(path, describe(error))
+        }
+    }
+
+    private fun removePictureLocked(
+        target: File,
+        stamp: AudioFileTransactions.Stamp,
+        path: String,
+        index: Int,
+        expectedType: Int,
+        expectedSize: Int,
+    ): WriteOutcome {
         if (!target.isFile) return WriteOutcome.failure(path, L10n.t("err.fileUnreadable"))
         val container = ContainerKind.detect(target)
         if (container !in PICTURE_EDITABLE) return WriteOutcome.failure(path, L10n.t("info.deleteUnsupported"))
@@ -1277,16 +1429,10 @@ object AudioTagWriter {
             kept.forEach { addArtwork(tag, it) }
             AudioFileIO.write(audio)
 
-            if (attributes?.readOnly == true) makeWritable(targetPath)
-            try {
-                replaceFile(temp, targetPath)
-            } catch (error: Exception) {
-                if (attributes?.readOnly == true) runCatching { Files.setAttribute(targetPath, "dos:readonly", true) }
-                throw error
-            }
+            replaceVerified(temp, targetPath, stamp, attributes?.readOnly == true)
             replaced = true
             restoreAttributes(targetPath, attributes)
-            CoverStore.invalidate(path)
+            AudioFileTransactions.changed(targetPath, path)
             val refreshed = HostBridge.refreshLibrary("删除图片 ${target.name}")
             Diag.log("write ok: ${target.name} 删除第 ${index + 1} 张图片，剩余 ${kept.size} 张")
             return WriteOutcome(

@@ -18,7 +18,8 @@ import io.github.solitaire.spwlyrics.integration.composeui.*
 import io.github.solitaire.spwlyrics.integration.workspace.*
 
 @Composable
-internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateScore) -> Unit, selectSort: (CandidateColumn) -> Unit, modifier: Modifier) {
+internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateScore) -> Unit, selectSort: (CandidateColumn) -> Unit,
+    modifier: Modifier, visible: (List<CandidateScore>) -> Unit) {
     val sort = state.sort
     val rows = remember(state.candidates, state.automatic, state.applied, sort, state.typeFilter) {
         sort.rows(state.candidates, state.automatic, state.applied).filter(state.typeFilter::matches)
@@ -26,7 +27,17 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
     val selectedIndex = rows.indexOfFirst { row -> state.selected?.let { sameCandidate(it.candidate, row.candidate) } == true }
-    LaunchedEffect(state.selected, rows) {
+    val visibleRange by remember(list) {
+        derivedStateOf {
+            val items = list.layoutInfo.visibleItemsInfo
+            (items.firstOrNull()?.index ?: 0)..(items.lastOrNull()?.index ?: -1)
+        }
+    }
+    LaunchedEffect(visibleRange, rows) {
+        kotlinx.coroutines.delay(120)
+        visible(visibleRange.mapNotNull(rows::getOrNull))
+    }
+    LaunchedEffect(state.selected?.candidate?.source, state.selected?.candidate?.remoteId) {
         if (selectedIndex >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == selectedIndex }) list.animateScrollToItem(selectedIndex)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -56,7 +67,7 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
                         if (state.searched) "缩短关键词，或选择其他来源重试" else "选择结果后即可预览、应用或写入歌曲")
                     else -> {
                         LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state = list, contentPadding = PaddingValues(4.dp)) {
-                            items(rows) { row ->
+                            items(rows, key = { "${it.candidate.source}:${it.candidate.remoteId}" }) { row ->
                                 ManualCandidateRow(row, row == rows.getOrNull(selectedIndex), !state.mutating,
                                     automatic = state.isAutomatic(row), applied = state.isApplied(row)) {
                                     focus.requestFocus(); select(row)

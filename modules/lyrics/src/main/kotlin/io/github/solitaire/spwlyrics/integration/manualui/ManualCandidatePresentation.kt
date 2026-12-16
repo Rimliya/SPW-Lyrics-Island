@@ -34,7 +34,7 @@ internal enum class CandidateColumn(val title: String) {
         ARTIST -> row.candidate.artists.joinToString(" / ")
         ALBUM -> row.candidate.album
         DURATION -> row.candidate.durationMs?.let { "%d:%02d".format(it / 60_000, it / 1_000 % 60) } ?: "—"
-        QUALITY -> CandidateType.of(row.candidate).title
+        QUALITY -> if (CandidateType.of(row.candidate) == CandidateType.UNKNOWN) "待检查" else CandidateType.of(row.candidate).title
         SCORE -> String.format(Locale.ROOT, "%.3f", row.score)
     }
 

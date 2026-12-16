@@ -26,22 +26,22 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
     private var failedGeneration = -1L
     private var closed = false
     private var worker: Thread? = null
-    private data class Frame(val payload: SpoutFramePayload, val generation: Long)
+    private class Frame(
+        val payload: SpoutFramePayload, val generation: Long, val metrics: SpoutMetrics?, val started: Long,
+        var queued: Long = System.nanoTime(),
+    )
     private val available = ArrayDeque<IntArray>()
     private var allocatedPixelBuffers = 0
     private var pending: Frame? = null
     @Volatile var sentFrames = 0L; private set
     @Volatile var droppedFrames = 0L; private set
-    @Volatile var lastPaintNs = 0L; private set
-    @Volatile var maxPaintNs = 0L; private set
-    @Volatile var lastUploadNs = 0L; private set
-    @Volatile var maxUploadNs = 0L; private set
     /** A failed native paint keeps the sender alive and asks the caller to fall back to pixel frames. */
     @Volatile var nativeFramesFailed = false; private set
 
     fun configure(settings: SpoutSettings?) = synchronized(lock) {
         if (closed || desired == settings) return@synchronized
-        desired = settings; generation++; pending = null; available.clear()
+        pending?.let(::drop)
+        desired = settings; generation++; available.clear()
         allocatedPixelBuffers = 0
         nativeFramesFailed = false
         if (settings != null) {
@@ -52,37 +52,41 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
 
     val ready: Boolean get() = synchronized(lock) { !closed && desired != null && generation != failedGeneration }
 
-    fun offer(pixels: IntArray) {
+    fun offer(pixels: IntArray, metrics: SpoutMetrics? = null, started: Long = System.nanoTime()) {
         val frame = synchronized(lock) {
-            if (!ready || desired!!.width * desired!!.height != pixels.size) return
+            if (!ready || desired!!.width * desired!!.height != pixels.size) { metrics?.drop(); return }
             // Reclaim a queued (never in-flight) frame before copying. The sender never waits for the EDT.
-            pending?.let { recycle(it); droppedFrames++ }
+            pending?.let(::drop)
             val buffer = available.removeFirstOrNull() ?: run {
-                if (allocatedPixelBuffers >= 3) { droppedFrames++; return }
+                if (allocatedPixelBuffers >= 3) { metrics?.drop(); droppedFrames++; return }
                 IntArray(pixels.size).also { allocatedPixelBuffers++ }
             }
-            Frame(SpoutFramePayload.Pixels(buffer), generation)
+            Frame(SpoutFramePayload.Pixels(buffer), generation, metrics, started)
         }
         pixels.copyInto((frame.payload as SpoutFramePayload.Pixels).data)
         synchronized(lock) {
-            if (closed || generation != frame.generation) return
+            if (closed || generation != frame.generation) { metrics?.drop(); return }
+            pending?.let(::drop)
+            frame.queued = System.nanoTime()
             pending = frame; lock.notifyAll()
         }
     }
 
     /** Latest-frame-wins hand-off of a frame that paints itself into the native buffer on the sender thread. */
-    fun offerNative(paint: (Pointer, Int, Int) -> Unit) {
+    fun offerNative(metrics: SpoutMetrics? = null, started: Long = System.nanoTime(), paint: (Pointer, Int, Int) -> Unit) {
         synchronized(lock) {
-            if (!ready) return
-            pending?.let { recycle(it); droppedFrames++ }
-            pending = Frame(SpoutFramePayload.Native(paint), generation)
+            if (!ready) { metrics?.drop(); return }
+            pending?.let(::drop)
+            pending = Frame(SpoutFramePayload.Native(paint), generation, metrics, started)
             lock.notifyAll()
         }
     }
 
     /** Returns a queued (never in-flight) frame to the pixel pool when it owned one. */
-    private fun recycle(frame: Frame) {
+    private fun drop(frame: Frame) {
         pending = null
+        droppedFrames++
+        frame.metrics?.drop()
         (frame.payload as? SpoutFramePayload.Pixels)?.let { available.add(it.data) }
     }
 
@@ -121,27 +125,31 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
                             is SpoutFramePayload.Native -> try {
                                 payload.paint(memory!!, settings.width, settings.height); true
                             } catch (error: Throwable) {
-                                nativeFramesFailed = true
+                                frame.metrics?.error()
+                                synchronized(lock) { if (generation == version) nativeFramesFailed = true }
                                 SwingUtilities.invokeLater { if (!synchronized(lock) { closed }) report(error) }
                                 false
                             }
                         }
-                        lastPaintNs = System.nanoTime() - paintStart
-                        maxPaintNs = maxOf(maxPaintNs, lastPaintNs)
                         if (painted) {
                             val uploadStart = System.nanoTime()
                             check(api!!.spw_spout_send(handle, memory!!, settings.width, settings.height) == 1) {
                                 "Spout2 发送失败：${api.spw_spout_error()}。请重新开关输出。"
                             }
-                            lastUploadNs = System.nanoTime() - uploadStart
-                            maxUploadNs = maxOf(maxUploadNs, lastUploadNs)
+                            frame.metrics?.sent(frame.started, frame.queued, paintStart, uploadStart, System.nanoTime())
                             sentFrames++
                         }
                     }
                 } catch (error: Throwable) {
                     handle?.let { api?.spw_spout_destroy(it) }; handle = null
                     memory?.close(); memory = null
-                    synchronized(lock) { if (generation == version) { failedGeneration = version; pending = null } }
+                    frame?.metrics?.error()
+                    synchronized(lock) {
+                        if (generation == version) {
+                            failedGeneration = version
+                            pending?.let(::drop)
+                        }
+                    }
                     SwingUtilities.invokeLater { if (!synchronized(lock) { closed }) report(error) }
                 } finally {
                     if (frame != null) synchronized(lock) {
@@ -156,7 +164,8 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
     }
 
     override fun close() = synchronized(lock) {
-        closed = true; pending = null; available.clear(); desired = null; lock.notifyAll()
+        pending?.let(::drop)
+        closed = true; available.clear(); desired = null; lock.notifyAll()
     }
 
     private interface Bridge : Library {

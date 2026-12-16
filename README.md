@@ -8,14 +8,14 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前正式版为 v1.11.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前源码版本为 v1.11.1-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-[下载正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.11.0-BASS-GPU) · [安装与更新](docs/installation.md) · [完整更新日志](docs/changelog-1.11.0.md)
+[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.11.1 更新日志](docs/changelog-1.11.1.md)
 
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 从正式版附件下载 `spw-lyrics-island-1.11.0-BASS-GPU.spmod`。另附的 `-source.zip` 供查阅源码。
+2. 选用与版本对应的 `.spmod` 文件。v1.11.1 的包名为 `spw-lyrics-island-1.11.1-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -24,13 +24,14 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 
-## v1.11.0 更新
+## v1.11.1 更新
 
-- **手动搜词**　按歌词类型筛选，再点「应用歌词」右侧箭头，按歌曲选择正文、翻译和音译。切歌再回来时保留选择。
-- **频谱打轴**　暂停时写回同一文件，频谱和缩放保持可用。缺少逐字时间时按词数均分行时间，写入前请按实际演唱校准。支持英文音节拆分、文本格式化、撤销和重做。
-- **词岛和工作台**　隐藏桌面词岛后，OBS 仍可独立接收 Spout2 画面。工作台写入标签时若无法安全替换文件，会保留原件并提示错误。
+- **保存与草稿**　歌词编辑器和工作台协调写入同一个文件。保存期间新改的字段会留在草稿里。编辑文字时保留原有艺术家图，修改单张图片时保留其他槽位。
+- **搜词与切歌**　先展示已返回的候选，滚动和筛选时按需检查其余结果。慢文件不再占用其他歌曲的加载锁。
+- **打轴与响度**　修正缩放后的取样区间和降采样混叠。时间不足的行跳过自动分词打轴。静音和过短音频无法测得有效响度时保留原有标签。
+- **性能和诊断**　减少长篇 TTML 编辑和播放歌词编码的重复遍历。Spout2 分模式统计实际发送帧率和从准备到上传完成的延迟。
 
-参阅[上游审阅记录](docs/upstream-review-20261216.md)和[上一版更新日志](docs/changelog-1.10.2.md)。
+参阅[本版更新日志](docs/changelog-1.11.1.md)、[上一版更新日志](docs/changelog-1.11.0.md)和[上游审阅记录](docs/upstream-review-20261216.md)。
 
 ## 功能
 

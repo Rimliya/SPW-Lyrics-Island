@@ -81,7 +81,7 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
         cancel()
         val revision = generation.get()
         requestedSpan = (spanMs * 3).coerceAtMost(60000)
-        requestedStart = (viewStartMs - spanMs).coerceIn(0,
+        requestedStart = (viewStartMs - (requestedSpan - spanMs) / 2).coerceIn(0,
             if (durationMs > 0) (durationMs - requestedSpan).coerceAtLeast(0) else Long.MAX_VALUE / 2)
         val start = requestedStart; val length = requestedSpan
         loading = true; error = null

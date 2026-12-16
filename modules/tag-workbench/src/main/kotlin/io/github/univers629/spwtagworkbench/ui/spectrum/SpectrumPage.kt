@@ -57,6 +57,9 @@ fun SpectrumPage(interactive: Boolean) {
     // key 用曲目路径（稳定），已有结果或正在分析时不重复触发，
     // 避免页面切换时反复重启解码造成闪烁。
     val focusedPath = Repo.focused().path
+    androidx.compose.runtime.DisposableEffect(focusedPath) {
+        onDispose { Repo.cancelAnalysis() }
+    }
     androidx.compose.runtime.LaunchedEffect(focusedPath) {
         val meta = Repo.focused()
         val stateNow = Repo.spectrogram
@@ -99,10 +102,11 @@ fun SpectrumPage(interactive: Boolean) {
                         enabled = interactive && Repo.focused().hasFile,
                     )
             }
+            val measuring = Repo.replayGainState is Repo.GainState.Measuring
             TapChip(
-                label = L10n.t("spectrum.remeasure"),
-                onClick = { Repo.measureReplayGain() },
-                enabled = interactive && Repo.focused().hasFile && Repo.replayGainState !is Repo.GainState.Measuring,
+                label = if (measuring) L10n.t("action.cancel") + " · " + L10n.t("spectrum.replayGain") else L10n.t("spectrum.remeasure"),
+                onClick = { if (measuring) Repo.cancelReplayGain() else Repo.measureReplayGain() },
+                enabled = interactive && Repo.focused().hasFile,
             )
         },
     ) {

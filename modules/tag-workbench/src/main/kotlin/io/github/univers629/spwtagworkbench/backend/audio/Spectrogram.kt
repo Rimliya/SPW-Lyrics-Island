@@ -88,21 +88,31 @@ object Spectrogram {
         fun onFailed(failure: Failure)
     }
 
-    @Volatile
-    private var cancelled = false
-
-    fun cancel() {
-        cancelled = true
+    internal class Request {
+        fun active(): Boolean = current.get() === this && !Thread.currentThread().isInterrupted
     }
 
-    /**
-     * 渲染整首歌的频谱。阻塞调用，必须在后台线程执行。
-     */
-    fun render(
-        path: String,
-        listener: Listener,
-    ) {
-        cancelled = false
+    private val current = java.util.concurrent.atomic.AtomicReference<Request?>()
+
+    // Reserve on the caller thread. A delayed IO job must not revive a previous request.
+    internal fun begin(): Request = Request().also(current::set)
+
+    fun cancel() {
+        current.set(null)
+    }
+
+    fun render(path: String, listener: Listener) = render(path, listener, begin())
+
+    internal fun render(path: String, listener: Listener, request: Request) {
+        try {
+            renderActive(path, listener, request)
+        } finally {
+            current.compareAndSet(request, null)
+        }
+    }
+
+    private fun renderActive(path: String, listener: Listener, request: Request) {
+        if (!request.active()) return listener.onFinished(null)
         if (path.isBlank()) {
             listener.onFailed(Failure("曲目没有文件路径"))
             return
@@ -156,6 +166,7 @@ object Spectrogram {
             val gap = if (displayChannels == 2) 2 else 0
             val channelWidth = (width - gap) / displayChannels
 
+            if (!request.active()) return listener.onFinished(null)
             val pixels = IntArray(width * height)
             val levels = IntArray(width * height)
             val envelope = FloatArray(width)
@@ -168,9 +179,10 @@ object Spectrogram {
             var frame = 0L
             var lastX = -1
             var lastPublishX = 0
+            var lastPublishNanos: Long? = null
 
             while (frame < expected && lastX < channelWidth - 1) {
-                if (cancelled) {
+                if (!request.active()) {
                     listener.onFinished(null)
                     return
                 }
@@ -204,7 +216,9 @@ object Spectrogram {
                 lastX = x
                 frame++
 
-                if (x - lastPublishX >= COLUMN_BATCH) {
+                if (x - lastPublishX >= COLUMN_BATCH && (lastPublishNanos?.let { System.nanoTime() - it >= 66_000_000L } != false)) {
+                    if (!request.active()) return listener.onFinished(null)
+                    lastPublishNanos = System.nanoTime()
                     lastPublishX = x
                     listener.onProgress(
                         Result(
@@ -220,6 +234,7 @@ object Spectrogram {
                 }
             }
 
+            if (!request.active()) return listener.onFinished(null)
             fillEnvelopeGaps(envelope)
             val final =
                 Result(
@@ -232,7 +247,7 @@ object Spectrogram {
                     sampleRate = sampleRate,
                 )
             Diag.log("spectrum: done ${Path.of(path).fileName} ${width}x$height ch=$sourceChannels frames=$frame")
-            listener.onFinished(final)
+            listener.onFinished(final.takeIf { request.active() })
         } catch (t: Throwable) {
             Diag.log("spectrum: 渲染失败 ${t.javaClass.simpleName} ${t.message.orEmpty().take(80)}")
             listener.onFailed(Failure(t.message?.take(80) ?: "频谱渲染失败"))

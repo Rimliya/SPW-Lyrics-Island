@@ -2,6 +2,7 @@ package io.github.solitaire.spwlyrics.integration
 
 import io.github.solitaire.spwlyrics.application.LocalLyricsConversion
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
+import io.github.solitaire.spwlyricsisland.audio.AudioFileTransactions
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
@@ -28,6 +29,9 @@ internal class LocalTtmlLyricsLoader(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Snapshot>?): Boolean = size > 64
     }
 
+    private val afterWrite: (String) -> Unit = ::invalidate
+    init { AudioFileTransactions.onChange(afterWrite) }
+
     fun load(audioPath: String): LyricsDocument? = snapshot(audioPath, embeddedOnly = false)?.document
 
     fun loadReference(audioPath: String): LyricsDocument? = snapshot(audioPath, embeddedOnly = false)?.reference
@@ -45,6 +49,7 @@ internal class LocalTtmlLyricsLoader(
         val stem = audio.fileName.toString().substringBeforeLast('.', audio.fileName.toString())
         val lrc = audio.resolveSibling("$stem.lrc")
         val ttml = audio.resolveSibling("$stem.ttml")
+        val observed = AudioFileTransactions.generation
         val stamps = listOf(audio, lrc, ttml).map(::stamp)
         if (stamps.first() == null) return null
         synchronized(snapshots) { snapshots[key]?.takeIf { it.stamps == stamps }?.let { return it } }
@@ -57,7 +62,7 @@ internal class LocalTtmlLyricsLoader(
             ?: LyricsDocument(LyricsSource.LOCAL, LyricsFormat.PLAIN, emptyList())
         else raw?.let(conversion::parse)
         val result = Snapshot(stamps, document, raw)
-        synchronized(snapshots) { snapshots[key] = result }
+        synchronized(snapshots) { if (observed == AudioFileTransactions.generation) snapshots[key] = result }
         result
     }.getOrNull()
 

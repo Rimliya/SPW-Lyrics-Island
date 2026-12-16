@@ -21,6 +21,11 @@ internal interface ManualSearchOperations {
     fun defaultContent(): LyricsContentMode = LyricsContentMode.DEFAULT
     fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
         onStatus: (ProviderSearchStatus) -> Unit): List<CandidateScore>
+    fun searchProgressively(
+        query: TrackQuery, keywords: String, source: LyricsSource?, deadline: Long,
+        onStatus: (ProviderSearchStatus) -> Unit, onRows: (List<CandidateScore>) -> Unit,
+    ): List<CandidateScore> = search(query, keywords, source, onStatus)
+    fun inspect(rows: List<LyricsCandidate>, deadline: Long): List<LyricsCandidate> = emptyList()
     fun preview(candidate: LyricsCandidate): ResolvedLyrics?
     fun automatic(query: TrackQuery): ResolvedLyrics?
     fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent): Boolean

@@ -73,6 +73,15 @@ object ReplayGainService {
     var state: State = State.Idle
         private set
 
+    private val ownerLock = Any()
+    private var newestRequest = 0L
+
+    private fun nextRequest() = synchronized(ownerLock) { ++newestRequest }
+
+    private fun publish(request: Long, next: State) = synchronized(ownerLock) {
+        if (request == newestRequest) state = next
+    }
+
     /** 一次测量 + 写入的结果。 */
     data class Outcome(
         val path: String,
@@ -114,10 +123,10 @@ object ReplayGainService {
         onProgress: (Float) -> Unit = {},
     ): Outcome {
         val startNanos = System.nanoTime()
-        val budgetNanos = if (timeoutMs > 0L) timeoutMs * 1_000_000L else Long.MAX_VALUE
+        val budgetNanos = if (timeoutMs > 0L) java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs) else Long.MAX_VALUE
         // 用「已耗时」比较而不是保存绝对截止点：nanoTime 的基准不确定，加法还可能溢出
         val withinBudget = { budgetNanos == Long.MAX_VALUE || System.nanoTime() - startNanos < budgetNanos }
-        return measure(path, truePeak, write, refreshHost, onProgress) { isActive() && withinBudget() }
+        return measure(nextRequest(), path, truePeak, write, refreshHost, onProgress) { isActive() && withinBudget() }
     }
 
     /**
@@ -135,19 +144,22 @@ object ReplayGainService {
         isActive: () -> Boolean = { true },
         onProgress: (Float) -> Unit = {},
     ): Outcome {
+        // A timeout after the atomic commit must not turn a successful write into a cancellation.
+        if (write) return withContext(Dispatchers.IO) {
+            val worker = this
+            scanTrack(path, truePeak, true, refreshHost, timeoutMs, { isActive() && worker.isActive }, onProgress)
+        }
+        val request = nextRequest()
         val limit = if (timeoutMs > 0L) timeoutMs else Long.MAX_VALUE
-        val result =
-            withTimeoutOrNull(limit) {
-                withContext(Dispatchers.IO) {
-                    // 这里的 isActive 属于 withTimeoutOrNull 的子作用域：
-                    // 超时取消的就是它，解码循环下一轮立刻能看见
-                    val scope = this
-                    measure(path, truePeak, write, refreshHost, onProgress) { isActive() && scope.isActive }
-                }
+        val result = withTimeoutOrNull(limit) {
+            withContext(Dispatchers.IO) {
+                val worker = this
+                measure(request, path, truePeak, false, refreshHost, onProgress) { isActive() && worker.isActive }
             }
+        }
         if (result != null) return result
         // 超时：不是测量失败，状态必须离开「测量中」
-        abortState("扫描超时 ${limit}ms")
+        abortState(request, "扫描超时 ${limit}ms")
         return cancelledOutcome(path)
     }
 
@@ -175,6 +187,7 @@ object ReplayGainService {
      * 异常、取消、超时三条路径都先复位再返回/上抛，界面不会停在「测量中」。
      */
     private fun measure(
+        request: Long,
         path: String,
         truePeak: Boolean,
         write: Boolean,
@@ -182,7 +195,7 @@ object ReplayGainService {
         onProgress: (Float) -> Unit,
         isActive: () -> Boolean,
     ): Outcome {
-        state = State.Measuring(path, 0f)
+        publish(request, State.Measuring(path, 0f))
         try {
             val scan =
                 ReplayGainScanner.scan(
@@ -190,14 +203,15 @@ object ReplayGainService {
                     truePeak = truePeak,
                     isActive = isActive,
                     onProgress = { progress ->
-                        state = State.Measuring(path, progress)
+                        publish(request, State.Measuring(path, progress))
                         onProgress(progress)
                     },
                 )
 
+            if (!isActive() && !scan.cancelled) return cancelledOutcome(path)
             if (scan.cancelled) {
                 // 取消/超时不是「测量失败」：不改写 scan，也不冒充错误
-                abortState("扫描取消 ${fileName(path)}（已解码 ${scan.durationMs}ms）")
+                abortState(request, "扫描取消 ${fileName(path)}（已解码 ${scan.durationMs}ms）")
                 return Outcome(
                     path = path,
                     scan = scan,
@@ -208,12 +222,12 @@ object ReplayGainService {
                 )
             }
             if (!scan.ok) {
-                abortState("测量失败 ${fileName(path)}：${scan.error}")
+                abortState(request, "测量失败 ${fileName(path)}：${scan.error}")
                 return Outcome(path = path, scan = scan, write = null, ok = false, error = scan.error)
             }
             if (!write) {
                 // 只测不写：结果在返回值里，服务侧没有「测量中」要维持
-                state = State.Idle
+                publish(request, State.Idle)
                 return Outcome(path = path, scan = scan, write = null, ok = true, error = null)
             }
 
@@ -223,12 +237,14 @@ object ReplayGainService {
                         set(TagField.ReplayGainTrackGain, scan.gainText())
                         set(TagField.ReplayGainTrackPeak, scan.peakText())
                     }
-            val outcome = AudioTagWriter.write(Track(id = "", path = path), patch, refreshHost = refreshHost)
+            if (!isActive()) return cancelledOutcome(path)
+            val outcome = AudioTagWriter.writeMeasured(Track(id = "", path = path), patch, refreshHost, isActive)
+            if (!outcome.ok && !isActive()) return cancelledOutcome(path)
             if (!outcome.ok) {
                 Diag.log("replaygain: 写标签失败 ${outcome.message}")
-                abortState("写标签失败 ${fileName(path)}")
+                abortState(request, "写标签失败 ${fileName(path)}")
             } else {
-                state = State.Idle
+                publish(request, State.Idle)
             }
             return Outcome(
                 path = path,
@@ -239,10 +255,10 @@ object ReplayGainService {
             )
         } catch (e: CancellationException) {
             // 协程被取消（离开页面 / 上层超时）：复位后继续上抛，取消语义不能吞掉
-            abortState("扫描被取消 ${fileName(path)}")
+            abortState(request, "扫描被取消 ${fileName(path)}")
             throw e
         } catch (t: Throwable) {
-            abortState("扫描异常 ${fileName(path)} ${t.javaClass.simpleName}")
+            abortState(request, "扫描异常 ${fileName(path)} ${t.javaClass.simpleName}")
             val failed =
                 ReplayGainScanner.TrackScan(
                     path = path,
@@ -251,13 +267,13 @@ object ReplayGainService {
             return Outcome(path = path, scan = failed, write = null, ok = false, error = failed.error)
         } finally {
             // 兜底：任何漏掉的路径都不能把状态留在「测量中」
-            if (state is State.Measuring) abortState("退出时仍在测量中 ${fileName(path)}")
+            publish(request, State.Idle)
         }
     }
 
     /** 取消/超时/异常的统一收尾：先复位状态，再留一条诊断。 */
-    private fun abortState(reason: String) {
-        state = State.Idle
+    private fun abortState(request: Long, reason: String) {
+        publish(request, State.Idle)
         Diag.log("replaygain: $reason —— 状态复位为未测量")
     }
 

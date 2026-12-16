@@ -19,6 +19,8 @@ java {
 
 kotlin {
     jvmToolchain(25)
+    // Shared transaction and container code has no dependency on either editor's UI.
+    sourceSets.named("main") { kotlin.srcDir("../combined/src/main/kotlin/io/github/solitaire/spwlyricsisland/audio") }
 
     compilerOptions {
         jvmTarget = JvmTarget.JVM_25
@@ -41,6 +43,7 @@ dependencies {
     // JNA stays host-provided. Timing analysis attaches to the host's already initialized BASS.
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
     compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
+    testImplementation("net.java.dev.jna:jna-platform:5.18.1")
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testImplementation("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")

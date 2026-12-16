@@ -1,7 +1,7 @@
 # 安装与更新
 
-1. v1.11.0 适用于 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。SPW 1.19 / dev23 请使用 [v1.10.2-BASS-GPU](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
-2. 从 [v1.11.0 发布页](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.11.0-BASS-GPU) 下载 `spw-lyrics-island-1.11.0-BASS-GPU.spmod`，无需解压。
+1. v1.11.1 适用于 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。SPW 1.19 / dev23 请使用 [v1.10.2-BASS-GPU](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+2. 准备 `spw-lyrics-island-1.11.1-BASS-GPU.spmod`，无需解压。需要已发布的版本时，请按[正式版页面](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest)标注的版本选择附件。
 3. 在 SPW 的创意工坊 / 插件管理中选择本地安装或导入。
 4. 启用插件。设置页会同时出现“灵动词岛”“SPW Lyrics”和“音乐标签工作台”；顶部歌词入口默认打开标签工作台。
 

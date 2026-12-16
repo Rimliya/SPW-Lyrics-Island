@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.univers629.spwtagworkbench.backend.model.TagField
+import io.github.univers629.spwtagworkbench.backend.model.Track
 import io.github.univers629.spwtagworkbench.core.Diag
 import io.github.univers629.spwtagworkbench.core.PluginEnv
 import java.io.File
@@ -43,7 +44,7 @@ data class DraftImage(
         other is DraftImage &&
             other.path == path &&
             other.mime == mime &&
-            (other.inlineBytes == null) == (inlineBytes == null)
+            other.inlineBytes.contentEquals(inlineBytes)
 
     override fun hashCode(): Int = (path?.hashCode() ?: 0) * 31 + mime.hashCode()
 }
@@ -81,7 +82,7 @@ data class TrackDraft(
             other.fields == fields &&
             other.cover == cover &&
             other.artistCovers == artistCovers &&
-            (other.lyrics == null) == (lyrics == null)
+            other.lyrics == lyrics
 
     override fun hashCode(): Int = fields.hashCode() * 31 + fieldCount
 }
@@ -132,6 +133,44 @@ object Drafts {
     }
 
     private val seq = AtomicLong()
+    private val originals = mutableMapOf<String, Track>()
+    private var focusedOriginal: Pair<String, Track>? = null
+    private val pinned = mutableSetOf<String>()
+    private val deferredDeletes = mutableSetOf<String>()
+    var saving by mutableStateOf(false)
+        private set
+
+    /** Capture the actual file values when the editor loads. Refreshing must not rebase dirty fields. */
+    @Synchronized
+    internal fun observe(trackKey: String, track: Track) {
+        focusedOriginal = trackKey to track
+        if (isDirty(trackKey)) originals.putIfAbsent(trackKey, track)
+    }
+
+    @Synchronized
+    internal fun original(key: String): Track? = originals[key]
+
+    /** Take all snapshots together on the UI thread and pin their temporary files until job completion. */
+    @Synchronized
+    internal fun beginSave(): Map<String, TrackDraft>? {
+        if (saving) return null
+        val pending = drafts.toMap()
+        if (pending.isEmpty()) return pending
+        saving = true
+        pending.values.forEach { draft ->
+            draft.cover?.path?.let { pinned += it }
+            draft.artistCovers.values.mapNotNullTo(pinned) { it.path }
+        }
+        return pending
+    }
+
+    @Synchronized
+    internal fun endSave() {
+        pinned.clear()
+        deferredDeletes.forEach { runCatching { File(it).delete() } }
+        deferredDeletes.clear()
+        saving = false
+    }
 
     val dirtyCount: Int
         get() {
@@ -150,6 +189,7 @@ object Drafts {
     fun isDirty(trackKey: String): Boolean = drafts[trackKey]?.isEmpty == false
 
     /** 暂存一个字段。value 为空表示「清空该字段」。 */
+    @Synchronized
     fun stageField(
         trackKey: String,
         field: TagField,
@@ -162,6 +202,7 @@ object Drafts {
         put(trackKey, current.copy(fields = fields))
     }
 
+    @Synchronized
     fun unstageField(
         trackKey: String,
         field: TagField,
@@ -172,6 +213,7 @@ object Drafts {
         put(trackKey, current.copy(fields = fields))
     }
 
+    @Synchronized
     fun stageCover(
         trackKey: String,
         bytes: ByteArray,
@@ -190,6 +232,7 @@ object Drafts {
      *
      * 槽位独立：写槽 0 不影响槽 1，也都不影响 [stageCover] 写入的专辑封面。
      */
+    @Synchronized
     fun stageArtistCover(
         trackKey: String,
         bytes: ByteArray,
@@ -219,7 +262,7 @@ object Drafts {
         val mime = io.github.univers629.spwtagworkbench.backend.read.CoverMime
             .detect(bytes)
         if (bytes.size <= INLINE_LIMIT) {
-            return DraftImage(inlineBytes = bytes, mime = mime)
+            return DraftImage(inlineBytes = bytes.copyOf(), mime = mime)
         }
         return runCatching {
             val name = "d${seq.incrementAndGet()}-$kind-${trackKey.hashCode().toUInt()}.img"
@@ -231,6 +274,7 @@ object Drafts {
         }
     }
 
+    @Synchronized
     fun stageLyrics(
         trackKey: String,
         text: String,
@@ -246,6 +290,7 @@ object Drafts {
      * 编辑框被清空时用：不该让一条空歌词把「保存」按钮一直点亮。
      * 若撤完草稿已空，整条移除（[TrackDraft.isEmpty] 由 put 判空处理）。
      */
+    @Synchronized
     fun unstageLyrics(trackKey: String) {
         if (trackKey.isEmpty()) return
         val current = drafts[trackKey] ?: return
@@ -253,20 +298,39 @@ object Drafts {
     }
 
     /** 撤销整首曲目的草稿。 */
+    @Synchronized
     fun unstage(trackKey: String) {
+        originals.remove(trackKey)
         drafts.remove(trackKey)?.let { dropImages(it) }
         bump()
     }
 
-    /** 保存成功后只清掉这一首；失败的保留脏标记，用户可重试。 */
-    fun markSaved(trackKey: String) {
-        drafts.remove(trackKey)?.let { dropImages(it) }
-        bump()
+    /** A completion only acknowledges fields and image references included in that exact save. */
+    @Synchronized
+    internal fun markSaved(trackKey: String, written: TrackDraft, fresh: Track?) {
+        if (fresh != null && focusedOriginal?.first == trackKey) focusedOriginal = trackKey to fresh
+        val current = drafts[trackKey] ?: return
+        if (current === written) {
+            unstage(trackKey)
+            return
+        }
+        val remaining = current.copy(
+            fields = current.fields.filter { (field, value) -> written.fields[field] != value },
+            lyrics = current.lyrics.takeUnless { it == written.lyrics },
+            cover = current.cover.takeUnless { it === written.cover },
+            artistCovers = current.artistCovers.filter { (slot, image) -> written.artistCovers[slot] !== image },
+        )
+        if (current.cover === written.cover) dropImage(current.cover)
+        current.artistCovers.forEach { (slot, image) -> if (written.artistCovers[slot] === image) dropImage(image) }
+        if (fresh != null) originals[trackKey] = fresh
+        put(trackKey, remaining)
     }
 
     /** 全部放弃。 */
+    @Synchronized
     fun clear() {
         drafts.values.forEach { dropImages(it) }
+        originals.clear()
         drafts.clear()
         bump()
     }
@@ -281,11 +345,13 @@ object Drafts {
     /** 删掉单张草稿图片对应的临时文件；内存内联图（无 path）不做任何事。 */
     private fun dropImage(image: DraftImage?) {
         val p = image?.path ?: return
-        runCatching { File(p).delete() }
+        if (p in pinned) deferredDeletes += p else runCatching { File(p).delete() }
     }
 
     /** 清空整个临时目录（插件启动时调用，回收上次异常退出残留的文件）。 */
+    @Synchronized
     fun sweepImageDir() {
+        if (saving || drafts.isNotEmpty()) return
         runCatching {
             imageDir.listFiles()?.forEach { runCatching { it.delete() } }
             Diag.log("drafts: 清理草稿图片临时目录")
@@ -344,9 +410,11 @@ object Drafts {
         draft: TrackDraft,
     ) {
         if (draft.isEmpty) {
+            originals.remove(trackKey)
             drafts.remove(trackKey)?.let { dropImages(it) }
             bump()
         } else {
+            focusedOriginal?.takeIf { it.first == trackKey }?.let { originals.putIfAbsent(trackKey, it.second) }
             drafts[trackKey] = draft
             bump()
         }

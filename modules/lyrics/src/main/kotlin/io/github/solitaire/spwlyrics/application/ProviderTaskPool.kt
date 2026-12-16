@@ -35,6 +35,9 @@ internal class ProviderTaskPool(
         }
     }
 
+    /** Shares socket cancellation and worker accounting with collect(), for incrementally arriving jobs. */
+    fun submit(task: () -> Unit): java.util.concurrent.Future<Unit> = executor.submit(Callable { task() })
+
     fun <T> collect(
         tasks: List<() -> T?>,
         deadlineNanos: Long,
