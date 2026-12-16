@@ -14,7 +14,7 @@ internal data class ManualSearchState(
     val metadataOnly: Boolean = false,
     val keywords: String = "",
     val source: LyricsSource? = null,
-    val sort: CandidateColumn = CandidateColumn.PREFERENCE,
+    val sort: CandidateSort = CandidateSort(),
     val typeFilter: CandidateType = CandidateType.ALL,
     val candidates: List<CandidateScore> = emptyList(),
     val automatic: CandidateScore? = null,

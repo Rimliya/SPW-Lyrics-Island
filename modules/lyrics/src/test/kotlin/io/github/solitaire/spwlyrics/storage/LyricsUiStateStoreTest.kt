@@ -28,6 +28,10 @@ class LyricsUiStateStoreTest {
             assertEquals("QQ", reloaded.searchSource())
             assertEquals("LRC", reloaded.lyricsFormat())
             assertFalse(reloaded.metadataImportFillMissing())
+            assertTrue(reloaded.rememberCandidateSort("DURATION:desc"))
+            val afterToggle = LyricsUiStateStore(path)
+            assertEquals("DURATION:desc", afterToggle.candidateSort())
+            assertEquals("QQ", afterToggle.searchSource())
         } finally {
             path.deleteIfExists()
             directory.deleteIfExists()
