@@ -8,6 +8,70 @@ import java.util.UUID
 import kotlin.test.*
 
 class ExternalPlaybackIntegrationTest {
+    @Test fun optionalControlAndSnapshotsRespectTrackIdentityAndBounds() {
+        val queue = arrayOf(arrayOf("42", "Next", "Artist"))
+        val bins = FloatArray(16) { .25f }
+        var broken = false
+        val extras = object : ExternalPlayback.Extras {
+            override fun queueAvailable() = if (broken) error("unavailable") else true
+            override fun spectrumAvailable() = true
+            override fun queue(current: ExternalPlayback.Identity) = queue
+            override fun spectrum(current: ExternalPlayback.Identity) = arrayOf<Any>(48000, bins)
+        }
+        val commands = mutableListOf<Pair<String, Long>>()
+        ExternalPlayback("test.extra." + UUID.randomUUID(), { _, command, value ->
+            commands.add(command to value)
+        }, extras).use { source ->
+            val island = IslandClient()
+            source.publish(track("A"), true, true, 0, 70, 1.0, emptyMap(), "repeatOne")
+            val first = assertNotNull(island.snapshot())
+            assertEquals("REPEAT_ONE", first.playbackMode?.name)
+            assertFalse(island.control(first, "mode", 4))
+            assertTrue(island.control(first, "mode", 3))
+            assertFalse(island.control(first, "queue", 0))
+            assertTrue(island.control(first, "queue", 42))
+            assertEquals(listOf("mode" to 3L, "queue" to 42L), commands)
+            fun read(operation: String) = java.lang.management.ManagementFactory.getPlatformMBeanServer().invoke(
+                first.sourceName, operation, arrayOf<Any>(first.sessionId, first.trackRevision, first.uri),
+                arrayOf("java.lang.String", "long", "java.lang.String"))
+            val savedQueue = read("queue") as Array<*>
+            val savedSpectrum = read("spectrum") as Array<*>
+            bins[0] = Float.NaN
+            queue[0][0] = "9999999999999999999"
+            assertEquals("42", (savedQueue.single() as Array<*>)[0])
+            assertEquals(.25f, (savedSpectrum[1] as FloatArray)[0])
+            assertNull(read("queue"))
+            assertNull(read("spectrum"))
+            broken = true
+            assertEquals(first.identity, island.snapshot()?.identity)
+            broken = false
+            bins[0] = .25f
+            queue[0][0] = "42"
+            source.publish(track("B"), true, false, 0, 70, 1.0)
+            assertNull(read("queue"))
+            assertNull(read("spectrum"))
+            val latest = assertNotNull(island.snapshot())
+            assertNull(latest.playbackMode)
+            assertFalse(island.control(latest, "mode", 1))
+            assertFalse(island.control(first, "queue", 42))
+        }
+    }
+
+    @Test fun optionalRecordingIdsAreValidatedAndClearedByLegacyPublish() {
+        ExternalPlayback("test.ids." + UUID.randomUUID()).use { source ->
+            val client = LyricsClient()
+            val ids = mapOf("serviceId" to "Ab=C")
+            source.publish(track("A"), true, false, 0, 80, 1.0, ids, "shuffle")
+            assertEquals(ids, assertNotNull(client.snapshot()).recordingIds)
+            assertFailsWith<IllegalArgumentException> {
+                source.publish(track("A"), true, false, 0, 80, 1.0, ids + ("SERVICEID" to "b"), "")
+            }
+            assertEquals(ids, assertNotNull(client.snapshot()).recordingIds)
+            source.publish(track("A"), true, false, 0, 80, 1.0)
+            assertTrue(assertNotNull(client.snapshot()).recordingIds.isEmpty())
+        }
+    }
+
     @Test fun sharesLyricsAndRejectsOldIdentityAcrossAToBToA() {
         ExternalPlayback("test." + UUID.randomUUID()).use { source ->
             val lyrics = LyricsClient()

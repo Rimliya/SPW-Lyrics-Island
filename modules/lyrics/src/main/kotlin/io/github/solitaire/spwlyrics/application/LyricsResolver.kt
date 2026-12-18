@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.application
 
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import io.github.solitaire.spwlyrics.codec.SpwLyricsEncoder
 import io.github.solitaire.spwlyrics.domain.CandidateScore
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
@@ -258,7 +259,10 @@ class LyricsResolver(
     }
 
     private fun fetchDocument(provider: LyricsProvider, candidate: LyricsCandidate): LyricsDocument? =
-        runCatching { provider.fetch(candidate) }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
+        runCatching { provider.fetch(candidate) }
+            .onFailure { PluginLog.taskFailure("获取歌词异常 ${provider.source}", it) }
+            .onSuccess { PluginLog.detail { "获取歌词 ${provider.source} 行数=${it?.lines?.size ?: 0}" } }
+            .getOrNull()?.takeIf { it.lines.isNotEmpty() }
 
     private fun findWinner(
         provider: LyricsProvider,

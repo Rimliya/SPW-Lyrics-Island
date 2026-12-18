@@ -15,32 +15,37 @@
  *
  * Modified 2026-10-15 for SPW Island. Source: Kyant0/AndroidLiquidGlass,
  * 65ab177e90e5c1d8c62e70cf7755841982da65f6, internal/Shaders.kt.
- * Local changes include shape SDF/normal adapters, numeric guards and back-light
- * attenuation of the upstream Lens/dispersion/DefaultHighlight algorithms.
- * 2026-10-16: added auxiliary surface tint and center/edge blur blending.
+ * Local changes include shape SDF/normal adapters, layered blur, normal-aligned
+ * RGB dispersion, bounded lens falloff, auxiliary tint and back-light attenuation.
  */
 package io.github.solitaire.spwisland.ui.gpu
 
 /** Backdrop's optical programs; coordinates and fixed material values are logical pixels. */
 internal object IslandGlassShaders {
-    const val CENTER_BLUR_SIGMA = 6f
-    const val EDGE_BLUR_SIGMA = 2f
-    const val LENS_HEIGHT = 14f
-    const val LENS_AMOUNT = 36f
-    const val DISTANCE_RANGE = 16f
-    const val CAPTURE_PADDING = 32
+    const val CENTER_BLUR_SIGMA = 10f
+    const val TRANSITION_BLUR_SIGMA = 4f
+    const val EDGE_BLUR_SIGMA = .8f
+    const val BLUR_TRANSITION_HEIGHT = 28f
+    const val LENS_HEIGHT = 20f
+    const val LENS_AMOUNT = 52f
+    const val CHROMATIC_SPREAD = 3.6f // Total distance between the red and blue samples.
+    const val DISTANCE_RANGE = 32f
+    // Only the filter input needs the Gaussian footprint beyond the farthest
+    // refracted color sample. Keep a bilinear guard on the output at every DPI.
+    const val FILTER_OUTPUT_PADDING = LENS_AMOUNT + CHROMATIC_SPREAD / 2f + 2f
+    const val CAPTURE_PADDING = FILTER_OUTPUT_PADDING + CENTER_BLUR_SIGMA * 3f
 
-    // Geometry adapter only. Both textures come from the existing animated silhouette.
+    // Geometry adapter only. Both channels come from the existing animated silhouette.
     private const val SHAPE = """
         uniform shader contour;
-        uniform shader coverage;
         uniform float2 fieldScale;
         uniform float2 fieldOrigin;
 
         float sdIsland(float2 coord) {
             float2 position = coord * fieldScale - fieldOrigin;
-            float distance = float(contour.eval(position).r) * 16.0;
-            return coverage.eval(position).a >= 0.5 ? -distance : distance;
+            half4 field = contour.eval(position);
+            float distance = float(field.r) * $DISTANCE_RANGE;
+            return field.g >= 0.5 ? -distance : distance;
         }
 
         float2 gradSdIsland(float2 coord) {
@@ -52,66 +57,62 @@ internal object IslandGlassShaders {
         }
     """
 
-    // Upstream refraction/dispersion with local geometry and center/edge blur blending.
-    const val LENS = """
-        uniform shader content;
-        uniform shader edgeContent;
-        uniform float refractionHeight;
-        uniform float refractionAmount;
-        uniform float depthEffect;
-        uniform float chromaticAberration;
-        uniform float2 center;
-        uniform float2 halfSize;
-        $SHAPE
+    const val DESKTOP_COORDINATES = """
+        uniform float2 deviceScale;
+        uniform float2 captureOffset;
 
-        float circleMap(float x) {
-            return 1.0 - sqrt(max(0.0, 1.0 - x * x));
+        float2 desktop(float2 coord) {
+            return coord * deviceScale + captureOffset;
         }
 
+        uniform shader content;
+        uniform shader transitionContent;
+        uniform shader edgeContent;
+    """
+
+    // Separate the sharp refracted rim from the soft center; wavelengths follow the local normal.
+    const val LENS = """
+        $DESKTOP_COORDINATES
+        uniform float blurTransitionHeight;
+        uniform float refractionHeight;
+        uniform float refractionAmount;
+        uniform float chromaticSpread;
+        $SHAPE
+
         half4 main(float2 coord) {
-            float2 centeredCoord = coord - center;
-            float sd = sdIsland(coord);
-            if (-sd >= refractionHeight) {
-                return content.eval(coord);
+            float depth = max(-sdIsland(coord), 0.0);
+            float band = max(refractionHeight, 0.0001);
+            float transition = max(blurTransitionHeight, band);
+            if (depth >= transition) {
+                return content.eval(desktop(coord));
             }
-            sd = min(sd, 0.0);
-
-            float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
-            float2 radial = centeredCoord / max(length(centeredCoord), 0.0001);
-            float2 grad = normalize(gradSdIsland(coord) + depthEffect * radial);
+            float blurT = clamp(depth / transition, 0.0, 1.0);
+            half centerBlend = half(smoothstep(0.25, 1.0, blurT));
+            // Once both ramps have reached the undistorted middle layer, the normal
+            // and all three dispersed edge samples have zero influence.
+            if (depth >= band && blurT >= 0.6) {
+                return mix(transitionContent.eval(desktop(coord)), content.eval(desktop(coord)), centerBlend);
+            }
+            float t = clamp(depth / band, 0.0, 1.0);
+            float rim = 1.0 - t;
+            // A finite slope at the outer rim avoids the circular profile's singular derivative.
+            float d = rim * rim * (0.5 + 0.5 * rim) * refractionAmount;
+            float2 grad = gradSdIsland(coord);
             float2 refractedCoord = coord + d * grad;
-            float dispersionIntensity = chromaticAberration * clamp(
-                centeredCoord.x * centeredCoord.y / (halfSize.x * halfSize.y), -1.0, 1.0);
-            float2 dispersedCoord = d * grad * dispersionIntensity;
-
-            half4 color = half4(0.0);
-            half4 red = edgeContent.eval(refractedCoord + dispersedCoord);
-            color.r += red.r / 3.5;
-            color.a += red.a / 7.0;
-            half4 orange = edgeContent.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
-            color.r += orange.r / 3.5;
-            color.g += orange.g / 7.0;
-            color.a += orange.a / 7.0;
-            half4 yellow = edgeContent.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
-            color.r += yellow.r / 3.5;
-            color.g += yellow.g / 3.5;
-            color.a += yellow.a / 7.0;
-            half4 green = edgeContent.eval(refractedCoord);
-            color.g += green.g / 3.5;
-            color.a += green.a / 7.0;
-            half4 cyan = edgeContent.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
-            color.g += cyan.g / 3.5;
-            color.b += cyan.b / 3.0;
-            color.a += cyan.a / 7.0;
-            half4 blue = edgeContent.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
-            color.b += blue.b / 3.0;
-            color.a += blue.a / 7.0;
-            half4 purple = edgeContent.eval(refractedCoord - dispersedCoord);
-            color.r += purple.r / 7.0;
-            color.b += purple.b / 3.0;
-            color.a += purple.a / 7.0;
-            half centerBlend = half(smoothstep(0.0, refractionHeight, -sd));
-            return mix(color, content.eval(coord), centerBlend);
+            // Separation depends on rim depth, never x*y or the signed displacement.
+            // It stays present on both center axes and fades smoothly toward the interior.
+            float2 dispersedCoord = grad * (0.5 * chromaticSpread * (1.0 - smoothstep(0.0, 1.0, t)));
+            half4 red = edgeContent.eval(desktop(refractedCoord - dispersedCoord));
+            half4 green = edgeContent.eval(desktop(refractedCoord));
+            half4 blue = edgeContent.eval(desktop(refractedCoord + dispersedCoord));
+            half4 color = half4(red.r, green.g, blue.b, green.a);
+            // Overlapping blur ramps bridge the clear rim and soft center beyond the lens band.
+            // All layers share the same refraction coordinates to avoid a double-image boundary.
+            half middleBlend = half(smoothstep(0.0, 0.6, blurT));
+            half4 middle = transitionContent.eval(desktop(refractedCoord));
+            half4 rimColor = mix(color, middle, middleBlend);
+            if (blurT <= 0.25) return rimColor;
+            return mix(rimColor, content.eval(desktop(refractedCoord)), centerBlend);
         }
     """
 
@@ -133,25 +134,26 @@ internal object IslandGlassShaders {
         }
     """
 
-    // A local geometry adapter, independent of the optical and color programs.
+    // One bounded draw per group. Larger groups expand the sampled area and
+    // increase the size of the unrolled fragment program.
+    const val SEGMENTS_PER_BATCH = 24
     const val SEGMENT_DISTANCE = """
-        uniform float4 segment;
-        half4 main(float2 coord) {
-            float2 start = segment.xy;
-            float2 edge = segment.zw - start;
-            float t = clamp(dot(coord - start, edge) / max(dot(edge, edge), 0.000001), 0.0, 1.0);
-            half distance = half(clamp(length(coord - start - t * edge) / 16.0, 0.0, 1.0));
-            return half4(distance, distance, distance, 1.0);
-        }
-    """
+        uniform float4 segments[$SEGMENTS_PER_BATCH];
 
-    // Explicit coordinates preserve the physical-size PictureShader cache tile.
-    const val DESKTOP_COORDINATES = """
-        uniform shader image;
-        uniform float2 deviceScale;
-        uniform float2 captureOffset;
+        float distanceSquared(float2 coord, float4 segment) {
+            float2 edge = segment.zw - segment.xy;
+            float2 delta = coord - segment.xy;
+            float t = clamp(dot(delta, edge) / max(dot(edge, edge), 0.000001), 0.0, 1.0);
+            float2 nearest = delta - t * edge;
+            return dot(nearest, nearest);
+        }
+
         half4 main(float2 coord) {
-            return image.eval(coord * deviceScale + captureOffset);
+            float best = distanceSquared(coord, segments[0]);
+            for (int i = 1; i < $SEGMENTS_PER_BATCH; ++i) {
+                best = min(best, distanceSquared(coord, segments[i]));
+            }
+            return half4(half(min(sqrt(best) / $DISTANCE_RANGE, 1.0)), 0.0, 0.0, 1.0);
         }
     """
 
@@ -173,6 +175,8 @@ internal object IslandGlassShaders {
     // Auxiliary windows have a fixed circular-corner rectangle, so no sampled contour is needed.
     // The animated island keeps its original path-based distance field.
     private const val ROUND_RECT_SHAPE = """
+        uniform float2 center;
+        uniform float2 halfSize;
         uniform float cornerRadius;
         float sdIsland(float2 coord) {
             float2 q = abs(coord - center) - halfSize + cornerRadius;
@@ -188,6 +192,5 @@ internal object IslandGlassShaders {
         }
     """
     val ROUND_RECT_LENS = LENS.replace(SHAPE, ROUND_RECT_SHAPE)
-    val ROUND_RECT_HIGHLIGHT = "uniform float2 center; uniform float2 halfSize;\n" +
-        HIGHLIGHT.replace(SHAPE, ROUND_RECT_SHAPE)
+    val ROUND_RECT_HIGHLIGHT = HIGHLIGHT.replace(SHAPE, ROUND_RECT_SHAPE)
 }

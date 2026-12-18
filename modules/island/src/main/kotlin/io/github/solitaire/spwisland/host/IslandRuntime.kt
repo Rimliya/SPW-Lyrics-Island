@@ -110,6 +110,12 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
                 external.seekPreview(track, positionMs)
             }
         }
+        override fun cyclePlaybackMode() = safely("playback.mode") {
+            val track = external.current ?: return@safely
+            val mode = track.playbackMode ?: return@safely
+            val value = externalModes.values.indexOf(mode.next()).toLong()
+            check(external.client.control(track, "mode", value)) { "外部音源未接受播放模式切换。" }
+        }
         override fun adjustVolume(delta: Double, completed: (Double?) -> Unit) {
             if (external.current == null) volume.adjust(delta, completed)
             else completed(external.changeVolume(delta, absolute = false))

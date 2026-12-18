@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][string]$Output)
+param([Parameter(Mandatory = $true)][string]$Output, [switch]$Regression)
 $ErrorActionPreference = 'Stop'
 $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installation = & $locator -latest -products '*' -property installationPath
@@ -6,6 +6,7 @@ if (-not $installation) { throw 'Visual Studio C++ tools are required to build d
 $compilerRoot = Get-ChildItem -LiteralPath (Join-Path $installation 'VC\Tools\MSVC') -Directory |
     Sort-Object Name -Descending | Select-Object -First 1
 $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+if ($env:WindowsSdkDir) { $sdkRoot = $env:WindowsSdkDir }
 $sdk = Get-ChildItem -LiteralPath (Join-Path $sdkRoot 'Include') -Directory |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'cppwinrt\winrt\Windows.Graphics.Capture.h') } |
     Sort-Object Name -Descending | Select-Object -First 1
@@ -21,14 +22,16 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtimeRoot 'include\vcruntime.h'))
 $target = [System.IO.Path]::GetFullPath($Output)
 $targetDirectory = [System.IO.Path]::GetDirectoryName($target)
 [System.IO.Directory]::CreateDirectory($targetDirectory) | Out-Null
-$arguments = @('/nologo', '/std:c++20', '/EHsc', '/O2', '/MT', '/LD', '/W4', '/permissive-', '/utf-8',
+$arguments = @('/nologo', '/std:c++20', '/EHsc', '/O2', '/MT', '/W4', '/permissive-', '/utf-8',
     '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00',
     ('/I' + (Join-Path $runtimeRoot 'include')))
 foreach ($part in @('ucrt', 'shared', 'um', 'winrt', 'cppwinrt')) {
     $arguments += '/I' + (Join-Path $sdk.FullName $part)
 }
-$arguments += @((Join-Path $PSScriptRoot '..\native\glass\DesktopCapture.cpp'),
-    ('/Fo' + (Join-Path $targetDirectory 'DesktopCapture.obj')), ('/Fe' + $target), '/link', '/INCREMENTAL:NO',
+$source = if ($Regression) { '..\test\DesktopReadbackRegression.cpp' } else { '..\native\glass\DesktopCapture.cpp' }
+if (-not $Regression) { $arguments += '/LD' }
+$arguments += @((Join-Path $PSScriptRoot $source),
+    ('/Fo' + [System.IO.Path]::ChangeExtension($target, '.obj')), ('/Fe' + $target), '/link', '/INCREMENTAL:NO',
     ('/LIBPATH:' + (Join-Path $runtimeRoot 'lib\x64')),
     ('/LIBPATH:' + (Join-Path $compilerRoot.FullName 'lib\onecore\x64')),
     ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib\' + $sdk.Name + '\um\x64'))),

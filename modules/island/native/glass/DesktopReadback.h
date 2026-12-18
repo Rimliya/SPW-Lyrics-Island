@@ -7,14 +7,22 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 #include "DesktopSharedTexture.h"
+#include "DesktopSnapshotQueue.h"
+#include "DesktopCropChanges.h"
+#include "DesktopDisplay.h"
+#include "DesktopToneMap.h"
 
 // Only the capture worker touches the D3D context. Never wait for a just-submitted GPU copy.
 class DesktopReadback {
     struct Slot {
         winrt::com_ptr<ID3D11Texture2D> texture;
-        std::shared_ptr<DesktopSharedTexture> shared;
+        winrt::com_ptr<ID3D11RenderTargetView> hdrTarget;
+        winrt::com_ptr<ID3D12Resource> shared;
+        DesktopSnapshotQueue::Copy copy;
+        DesktopCropChanges::Slot comparison;
         RECT crop{};
         uint64_t sequence = 0;
         int64_t sourceTime = 0;
@@ -28,7 +36,9 @@ class DesktopReadback {
     HANDLE completedEvent = nullptr;
     uint64_t armed = 0;
     uint64_t lastSignal = 0;
-    winrt::com_ptr<ID3D12Device> consumer;
+    std::optional<DesktopSnapshotQueue> snapshots;
+    std::optional<DesktopCropChanges> changes;
+    std::optional<DesktopToneMap> toneMap;
     HRESULT fenceFailure = S_OK;
 public:
     struct Frame {
@@ -36,7 +46,7 @@ public:
         RECT crop{};
         int64_t sourceTime = 0;
         int64_t transportStart = 0;
-        std::shared_ptr<DesktopSharedTexture> shared;
+        winrt::com_ptr<ID3D12Resource> snapshot;
     };
     DesktopReadback(ID3D11Device* device, ID3D11DeviceContext* context) {
         winrt::com_ptr<ID3D11Device5> modern;
@@ -52,6 +62,7 @@ public:
         }
     }
     ~DesktopReadback() {
+        reset();
         // Destruction runs on the capture worker, never on the EDT. Keep a registered
         // event valid until the GPU has finished every copy that may still signal it.
         if (fence && fence->GetCompletedValue() < lastSignal &&
@@ -62,14 +73,30 @@ public:
     }
     DesktopReadback(DesktopReadback const&) = delete;
     DesktopReadback& operator=(DesktopReadback const&) = delete;
-    void reset() { for (auto& slot : slots) slot = {}; }
-    bool shareWith(ID3D12Device* device) {
-        if (!fence || !device) return false;
-        consumer.copy_from(device); return true;
+    void reset() {
+        if (changes) changes->reset();
+        if (snapshots) snapshots->drain();
+        for (auto& slot : slots) slot = {};
+        toneMap.reset();
     }
-    bool shared() const { return static_cast<bool>(consumer); }
+    bool shareWith(ID3D12Device* device) {
+        if (!fence || !device || sequence != 0) return false;
+        winrt::com_ptr<ID3D11Device> producer;
+        fencedContext->GetDevice(producer.put());
+        winrt::com_ptr<ID3D11Fence> sharedFence;
+        winrt::check_hresult(producer.as<ID3D11Device5>()->CreateFence(0, D3D11_FENCE_FLAG_SHARED,
+            IID_PPV_ARGS(sharedFence.put())));
+        snapshots.emplace(device, sharedFence.get());
+        fence = std::move(sharedFence);
+        return true;
+    }
+    bool shared() const { return snapshots.has_value(); }
     HRESULT sharingFailure() const { return fenceFailure; }
-    void useCpu() { reset(); consumer = nullptr; }
+    void filterUnchanged(ID3D11Device* device) { changes.emplace(device); }
+    void useCpu() { reset(); snapshots.reset(); changes.reset(); }
+    void prepareNext() {
+        if (snapshots && !pending()) snapshots->prepareNext();
+    }
     bool pending() const {
         return std::any_of(slots.begin(), slots.end(), [](auto const& slot) { return slot.pending; });
     }
@@ -79,23 +106,29 @@ public:
         for (auto const& slot : slots) if (slot.pending) next = std::min(next, slot.sequence);
         if (next == UINT64_MAX) return nullptr;
         if (next != armed) {
-            winrt::check_hresult(fence->SetEventOnCompletion(next, completedEvent));
+            winrt::check_hresult(snapshots ? snapshots->completion()->SetEventOnCompletion(next, completedEvent)
+                                           : fence->SetEventOnCompletion(next, completedEvent));
             armed = next;
         }
         return completedEvent;
     }
     bool submit(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* source,
-                RECT crop, POINT monitorOrigin, int64_t sourceTime, int64_t transportStart) {
+                RECT crop, POINT monitorOrigin, int64_t sourceTime, int64_t transportStart,
+                DesktopColor color = {}) {
         auto free = std::find_if(slots.begin(), slots.end(), [](auto const& slot) { return !slot.pending; });
         if (free == slots.end()) return false; // Skip intermediate work; retry with the newest frame.
         const UINT width = crop.right - crop.left, height = crop.bottom - crop.top;
         const UINT capacityWidth = (width + 63) / 64 * 64, capacityHeight = (height + 63) / 64 * 64;
         D3D11_TEXTURE2D_DESC description{};
         if (free->texture) free->texture->GetDesc(&description);
-        if (consumer) {
-            // Never overwrite a texture already handed to Skia. Snapshot copy is asynchronous.
-            free->shared = DesktopSharedTexture::create(device, consumer.get(), width, height);
-            free->texture = free->shared->texture;
+        if (snapshots) {
+            if (!free->shared || description.Width != width || description.Height != height) {
+                auto shared = DesktopSharedTexture::create(device, snapshots->consumer(), width, height);
+                free->comparison.input = nullptr;
+                free->hdrTarget = nullptr;
+                free->texture = std::move(shared.texture);
+                free->shared = std::move(shared.resource);
+            }
         } else if (!free->texture || description.Width != capacityWidth || description.Height != capacityHeight) {
             free->texture = nullptr;
             description = {};
@@ -108,13 +141,23 @@ public:
         const D3D11_BOX box{ static_cast<UINT>(crop.left - monitorOrigin.x),
             static_cast<UINT>(crop.top - monitorOrigin.y), 0,
             static_cast<UINT>(crop.right - monitorOrigin.x), static_cast<UINT>(crop.bottom - monitorOrigin.y), 1 };
-        context->CopySubresourceRegion(free->texture.get(), 0, 0, 0, 0, source, 0, &box);
+        if (color.hdr) {
+            if (!toneMap) toneMap.emplace(device);
+            if (snapshots && !free->hdrTarget)
+                winrt::check_hresult(device->CreateRenderTargetView(free->texture.get(), nullptr, free->hdrTarget.put()));
+            toneMap->draw(device, context, source, box, color.relativeExposure(),
+                free->hdrTarget.get(), free->texture.get());
+        } else {
+            context->CopySubresourceRegion(free->texture.get(), 0, 0, 0, 0, source, 0, &box);
+        }
+        if (changes) changes->compare(device, context, free->texture.get(), crop, free->comparison);
         free->sequence = ++sequence;
         if (fence) {
             winrt::check_hresult(fencedContext->Signal(fence.get(), sequence));
             lastSignal = sequence;
         }
         context->Flush(); // Submit without a CPU/GPU rendezvous; Map is polled below.
+        if (snapshots) snapshots->submit(free->copy, free->shared.get(), sequence);
         free->crop = crop;
         free->sourceTime = sourceTime;
         free->transportStart = transportStart;
@@ -127,17 +170,28 @@ public:
         for (auto slot : ordered) {
             if (!slot->pending) continue;
             if (slot->shared) {
-                const auto completed = fence->GetCompletedValue();
-                if (completed == UINT64_MAX)
+                // The copy queue waits for D3D11 before reading. Its ordered fence covers
+                // both accesses, including those of older slots we discard below.
+                const auto completed = snapshots->completion()->GetCompletedValue();
+                if (completed == UINT64_MAX || fence->GetCompletedValue() == UINT64_MAX)
                     throw winrt::hresult_error(DXGI_ERROR_DEVICE_REMOVED, L"Desktop capture device was removed");
                 if (completed < slot->sequence) continue;
-                result.shared = std::move(slot->shared); result.pixels.clear();
+                // A repeated newest frame can follow a change in a skipped slot.
+                // Accumulate every delta since the last publication before retiring slots.
+                bool publish = !changes;
+                for (auto& previous : slots) if (previous.pending && previous.sequence <= slot->sequence) {
+                    publish = publish || previous.comparison.changed(context);
+                    previous.pending = false;
+                    if (&previous != slot) previous.copy.snapshot = nullptr;
+                }
+                if (!publish) {
+                    slot->copy.snapshot = nullptr;
+                    return false;
+                }
+                result.snapshot = std::move(slot->copy.snapshot); result.pixels.clear();
                 result.crop = slot->crop;
                 result.sourceTime = slot->sourceTime;
                 result.transportStart = slot->transportStart;
-                for (auto& previous : slots) if (previous.sequence <= slot->sequence) {
-                    previous.pending = false; previous.shared.reset(); previous.texture = nullptr;
-                }
                 return true;
             }
             const size_t width = slot->crop.right - slot->crop.left, height = slot->crop.bottom - slot->crop.top;
@@ -150,7 +204,7 @@ public:
                 std::memcpy(result.pixels.data() + row * width * 4,
                     static_cast<uint8_t*>(mapped.pData) + row * mapped.RowPitch, width * 4);
             context->Unmap(slot->texture.get(), 0);
-            result.shared.reset();
+            result.snapshot = nullptr;
             result.crop = slot->crop;
             result.sourceTime = slot->sourceTime;
             result.transportStart = slot->transportStart;

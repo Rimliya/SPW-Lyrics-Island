@@ -12,6 +12,7 @@ import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 import io.github.solitaire.spwlyrics.domain.*
 import io.github.solitaire.spwlyrics.integration.composeui.DesktopColors
+import io.github.solitaire.spwlyrics.integration.workspace.ExportLogsLink
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -36,6 +37,9 @@ internal fun ManualSourceStatuses(statuses: Map<LyricsSource, ProviderSearchStat
                         color = DesktopColors.Muted, style = SaltTheme.textStyles.sub)
                 }
             }
+        }
+        if (statuses.values.any { it.phase == ProviderSearchPhase.FAILED || it.phase == ProviderSearchPhase.TIMED_OUT }) {
+            ExportLogsLink()
         }
     }
 }

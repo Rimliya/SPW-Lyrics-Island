@@ -29,6 +29,7 @@ data class CachedLyrics(
     val savedAtEpochMs: Long,
     val modelVersion: Int = LYRICS_CACHE_MODEL_VERSION,
     val encoderVersion: Int = SpwLyricsEncoder.VERSION,
+    val recordingIds: Map<String, String> = emptyMap(),
     val selectionKey: String = "",
     val candidate: LyricsCandidate? = null,
     val validation: LyricsCacheValidation? = null,
@@ -116,6 +117,8 @@ class FileLyricsCache(
         return synchronized(trackLock(key)) {
             synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
             val stored = read(layout.lyrics(query))?.let { runCatching { json.decodeFromString<CachedLyrics>(it) }.getOrNull() }
+                // The v11 document is still usable offline. Rebuild only its playback encoding.
+                ?.let { if (it.encoderVersion == 11) it.copy(encoderVersion = SpwLyricsEncoder.VERSION, encoded = null) else it }
                 ?.takeIf(::validLyrics)
                 ?.let { if (it.encoded == null) it.copy(encoded = SpwLyricsEncoder.encode(it.document)) else it }
             stored?.let { synchronized(memory) { memory[key] = it } }

@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.integration
 
+import io.github.solitaire.spwlyrics.diagnostics.LogLevel
 import com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi
 import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
@@ -14,6 +15,7 @@ class PluginSettings(
     private val manager: ConfigManager,
     private val onSelectionChanged: () -> Unit = {},
     private val notify: (String) -> Unit = {},
+    private val onLogLevel: (LogLevel) -> Unit = {},
     private val onContentChanged: (selectionChanged: Boolean) -> Unit = {},
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
@@ -27,6 +29,7 @@ class PluginSettings(
     private val listener = Consumer<ConfigHelper> {
         // SPW saves settings through a separate helper; the callback can still hold cached values.
         if (!it.reload()) return@Consumer
+        onLogLevel(readLevel(it))
         val nextContent = readContentMode(it)
         val contentChanged = contentMode.getAndSet(nextContent) != nextContent
         val nextPolicy = readPolicy(it)
@@ -46,9 +49,12 @@ class PluginSettings(
     }
 
     init {
+        onLogLevel(readLevel(initialConfig))
         manager.addConfigChangeListener(CONFIG_FILE, listener)
         readSelection(initialConfig).exceptionOrNull()?.message?.let { notify("排序配置无效，暂用默认顺序。$it") }
     }
+
+    private fun readLevel(config: ConfigHelper) = LogLevel.parse(config.get("log_level", LogLevel.NORMAL.configValue))
 
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
     fun lyricsPreferences(): LyricsPreferences = selection.get()

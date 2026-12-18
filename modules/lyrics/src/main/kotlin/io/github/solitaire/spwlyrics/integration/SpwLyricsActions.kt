@@ -16,6 +16,9 @@ object SpwLyricsActions {
     fun openMetadataEditor() = PluginRuntime.openMetadataEditor()
 
     @JvmStatic
+    fun exportLogs() = PluginRuntime.exportLogs()
+
+    @JvmStatic
     fun openCacheFolder() = PluginRuntime.openCacheFolder()
 
     @JvmStatic

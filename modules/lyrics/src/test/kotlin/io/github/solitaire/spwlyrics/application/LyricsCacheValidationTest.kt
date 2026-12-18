@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.application
 
+import io.github.solitaire.spwlyrics.codec.SpwLyricsEncoder
 import io.github.solitaire.spwlyrics.domain.*
 import io.github.solitaire.spwlyrics.storage.*
 import org.junit.jupiter.api.io.TempDir
@@ -45,6 +46,34 @@ class LyricsCacheValidationTest {
             val cache = FileLyricsCache(directory)
             cache.putLyrics(query, updated)
             assertEquals(updated.validation, FileLyricsCache(directory).getLyrics(query)?.validation)
+        }
+    }
+
+    @Test fun oldPlaybackEncodingIsRebuiltFromDiskWithoutRenewingTheEntry() {
+        LyricsResolver(emptyList()).use { resolver ->
+            val old = cached(resolver, document(text)).copy(encoderVersion = 11, encoded = "obsolete")
+            FileLyricsCache(directory).putLyrics(query, old)
+            val current = assertNotNull(FileLyricsCache(directory).getLyrics(query))
+            assertEquals(SpwLyricsEncoder.VERSION, current.encoderVersion)
+            assertEquals(SpwLyricsEncoder.encode(old.document), current.encoded)
+            assertEquals(old.savedAtEpochMs, current.savedAtEpochMs)
+            assertEquals(old.document, current.document)
+        }
+    }
+
+    @Test fun lateRecordingIdInvalidatesAutomaticPlaybackButKeepsManualSelection() {
+        val initial = query.copy(playbackProvider = "test", playbackUri = "urn:track:1")
+        val updated = initial.copy(externalIds = mapOf("serviceId" to "ABC"))
+        val resolver = LyricsResolver(emptyList())
+        val cache = FileLyricsCache(directory)
+        val candidate = LyricsCandidate(LyricsSource.AMLL, "chosen", query.title, query.artists, query.album)
+        cache.putLyrics(initial, cached(resolver, document(text)).copy(candidate = candidate))
+        LyricsLoadCoordinator(cache, resolver, refresh()).use { coordinator ->
+            fun load(q: TrackQuery) = coordinator.onLoad(q, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.ALWAYS)
+            assertNotNull(load(initial))
+            assertNull(load(updated))
+            cache.putOverride(initial, ManualOverride(false, candidate = candidate))
+            assertNotNull(load(updated))
         }
     }
 

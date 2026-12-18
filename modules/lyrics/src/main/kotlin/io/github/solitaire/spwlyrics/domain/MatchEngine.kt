@@ -11,6 +11,7 @@ data class CandidateScore(
     val durationScore: Double?,
     val versionConflict: Boolean,
     val artistConflict: Boolean = false,
+    val sameRecording: Boolean = false,
 ) {
     val passesAutomaticGate: Boolean
         get() {
@@ -74,7 +75,11 @@ object MatchEngine {
         val artistConflict = query.artists.size >= 2 && candidate.artists.size >= 2 && query.artists.any { local ->
             candidate.artists.none { remote -> TextNormalizer.similarity(local, remote) >= MIN_ARTIST }
         }
-        return CandidateScore(candidate, if (conflict || artistConflict) raw - 0.25 else raw, title, artist, album, duration, conflict, artistConflict)
+        val sameRecording = candidate.source == LyricsSource.AMLL && query.externalIds.any { (platform, id) ->
+            id.isNotBlank() && candidate.externalIds.any { (key, remote) -> key.equals(platform, true) && remote == id }
+        }
+        return CandidateScore(candidate, if (conflict || artistConflict) raw - 0.25 else raw, title, artist, album,
+            duration, conflict, artistConflict, sameRecording)
     }
 
     fun decide(

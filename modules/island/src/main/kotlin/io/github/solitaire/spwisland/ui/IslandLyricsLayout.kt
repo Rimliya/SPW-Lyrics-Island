@@ -31,25 +31,21 @@ class IslandLyricsLayout private constructor(snapshot: PlaybackSnapshot, private
         }
     }
 
-    fun size(maxWidth: Int, expanded: Boolean): Dimension {
+    fun size(maxWidth: Int): Dimension {
         val motionPad = blocks.maxOf { block ->
             if (settings.karaoke && block.timedWords.isNotEmpty()) settings.fontSize * .32f else 0f
         }
-        val horizontal = IslandContentLayout.from(
-            blocks.first().mainLineHeight, settings.showsSides
-        )
         val needed = ceil(blocks.maxOf { maxOf(it.shapedMain.width + motionPad, it.shapedSub?.width ?: 0f) } +
-            horizontal.textInset * 2).toInt()
-        val baseHeight = when (settings.heightMode) {
+            contentLayout.textInset * 2).toInt()
+        val height = when (settings.heightMode) {
             IslandHeightMode.FIXED -> settings.fixedHeight
             IslandHeightMode.AUTO -> preferredHeight
         }
-        val height = baseHeight + if (expanded) IslandTextBlock.EXPANDED_HEIGHT else 0
         val frameInset = ceil(IslandGeometry.frameInset(
             height.toDouble(), settings.shape, settings.cornerRoundness
         )).toInt()
         val limit = (maxWidth - frameInset * 2).coerceAtLeast(1)
-        val natural = maxOf(needed, IslandContentLayout.minimumWidth(expanded))
+        val natural = maxOf(needed, IslandContentLayout.MINIMUM_WIDTH)
         val safeWidth = (if (settings.fixedWidth) limit else natural).coerceAtMost(limit)
         return Dimension((safeWidth + frameInset * 2).coerceAtMost(maxWidth.coerceAtLeast(1)), height)
     }

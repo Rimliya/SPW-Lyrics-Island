@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.integration.metadataui
 
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -388,6 +389,7 @@ internal class MetadataEditorController(
         state = state.copy(validating = true, previewError = null)
         previewTask = parser.schedule({
             val result = runCatching { MetadataLyricsImport.preview(text) }
+                .onFailure { PluginLog.taskFailure("解析歌词预览失败", it) }
             val structured = runCatching { result.getOrNull()?.let(TtmlEditCodec::open) }
             EventQueue.invokeLater {
                 if (!closed && generation == previewGeneration) state = state.copy(
@@ -407,6 +409,8 @@ internal class MetadataEditorController(
         state = state.copy(busy = true, error = false, status = "正在处理歌曲文件…")
         worker.execute {
             val result = runCatching(task)
+                .onFailure { PluginLog.taskFailure("元数据文件操作失败", it) }
+                .onSuccess { PluginLog.detail { "元数据文件操作完成" } }
             EventQueue.invokeLater {
                 if (!closed) {
                     state = state.copy(busy = false)

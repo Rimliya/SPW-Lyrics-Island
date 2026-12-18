@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.application
 
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.TrackQuery
 import io.github.solitaire.spwlyrics.provider.LyricsProvider
@@ -20,6 +21,7 @@ internal class ProviderSearchCache(
     private data class Key(
         val source: String,
         val queryKey: String,
+        val recordingIds: Map<String, String>,
         val keywords: String,
         val limit: Int,
     )
@@ -39,10 +41,11 @@ internal class ProviderSearchCache(
 
     fun getOrLoad(provider: LyricsProvider, query: TrackQuery, keywords: String, limit: Int): List<LyricsCandidate> {
         ProviderCancellation.checkActive()
-        val key = Key(provider.source.name, query.key, keywords.trim().lowercase(), limit)
+        val key = Key(provider.source.name, query.key, query.externalIds.toMap(), keywords.trim().lowercase(), limit)
         while (true) {
             ProviderCancellation.checkActive()
             cached(key)?.let {
+                PluginLog.detail { "搜索缓存命中 ${provider.source} 结果=${it.size}" }
                 hits.incrementAndGet()
                 if (it.isEmpty()) negativeHits.incrementAndGet()
                 return it
@@ -77,6 +80,7 @@ internal class ProviderSearchCache(
                 if (error is InterruptedException) Thread.currentThread().interrupt()
                 if (error !is InterruptedException && error !is CancellationException && !Thread.currentThread().isInterrupted)
                     providerFailures.incrementAndGet()
+                PluginLog.taskFailure("自动搜索异常 ${provider.source}", error)
                 inFlight.remove(key, promise)
                 promise.completeExceptionally(error)
                 throw error

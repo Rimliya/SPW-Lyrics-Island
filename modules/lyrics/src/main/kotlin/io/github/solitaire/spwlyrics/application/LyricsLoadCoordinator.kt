@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.application
 
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import io.github.solitaire.spwlyrics.domain.LyricsCandidate
 import io.github.solitaire.spwlyrics.domain.LyricsContentMode
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
@@ -54,6 +55,7 @@ class LyricsLoadCoordinator(
     @Volatile private var closed = false
     private val renderCacheLock = Any()
     private var renderedDocument: LyricsDocument? = null
+    private var renderedDuration: Long? = null
     private var renderedDelay = Int.MIN_VALUE
     private var renderedLyrics: String? = null
 
@@ -136,7 +138,7 @@ class LyricsLoadCoordinator(
         }
         val document = local ?: rendering?.playback?.document
         val delay = if (document == null) 0 else delays?.get(query) ?: 0
-        val text = document?.let { renderText(it, delay, rendering?.playback?.encoded) }
+        val text = document?.let { renderText(it, query.durationMs, delay, rendering?.playback?.encoded) }
 
         return synchronized(selectionLock) {
             if (!valid()) return@synchronized null
@@ -156,10 +158,11 @@ class LyricsLoadCoordinator(
                 }
                 synchronized(renderCacheLock) {
                     renderedDocument = document
+                    renderedDuration = query.durationMs
                     renderedDelay = delay
                     renderedLyrics = text
                 }
-                output?.offer(query, document, delay, text)
+                output?.offer(query, document, delay)
                 return@synchronized text
             }
             if (useCache) startLoad(query, manual, reference = reference)
@@ -356,7 +359,8 @@ class LyricsLoadCoordinator(
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (isActive()) PluginLog.taskFailure("加载歌词失败", error)
                 if (isActive() && manual == null) recordAutomaticFailure(query)
             }
         }
@@ -382,7 +386,7 @@ class LyricsLoadCoordinator(
         if (closed || !isActive() || automaticWasSuperseded(query)) return
         val reference = referenceFor(query)
         if (result.validation != io.github.solitaire.spwlyrics.storage.LyricsCacheValidation.current(reference, similarityLevel())) return
-        val resolved = resolver.toCache(result)
+        val resolved = resolver.toCache(result).copy(recordingIds = query.externalIds)
         val rendering = preparePlaybackRendering(resolved, defaultContentMode().content)
         synchronized(selectionLock) {
             if (closed || !isActive()) return
@@ -428,7 +432,9 @@ class LyricsLoadCoordinator(
     private fun validatedCache(query: TrackQuery, manual: Boolean = false,
                                reference: LyricsDocument?): CachedLyrics? {
         val cached = cache.getLyrics(query) ?: return null
+        PluginLog.detail { "歌词缓存命中 手动=$manual" }
         if (manual) return cached
+        if (query.isExternalPlayback && cached.recordingIds != query.externalIds) return null
         val validated = resolver.revalidateCached(cached, reference, similarityLevel()) ?: return null
         if (validated !== cached && !cache.updateValidation(query, cached, checkNotNull(validated.validation))) return null
         return validated
@@ -469,13 +475,12 @@ class LyricsLoadCoordinator(
         refreshRetrier.refresh { !closed && isCurrent(query) }
     }
 
-    private fun renderText(document: LyricsDocument, delay: Int, encoded: String?): String {
+    private fun renderText(document: LyricsDocument, duration: Long?, delay: Int, encoded: String?): String {
         if (document.isInstrumental || document.lines.isEmpty()) return ""
-        if (delay == 0 && encoded != null) return encoded
         synchronized(renderCacheLock) {
-            if (document === renderedDocument && delay == renderedDelay) renderedLyrics?.let { return it }
+            if (document === renderedDocument && delay == renderedDelay && duration == renderedDuration) renderedLyrics?.let { return it }
         }
-        return SpwLyricsEncoder.encode(document, delay)
+        return SpwLyricsEncoder.playbackSpl(document, delay, duration, encoded)
     }
 
     private fun offer(query: TrackQuery, document: LyricsDocument) {

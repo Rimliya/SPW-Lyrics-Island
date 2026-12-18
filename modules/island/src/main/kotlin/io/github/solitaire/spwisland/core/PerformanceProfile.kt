@@ -41,7 +41,9 @@ enum class PerformanceProfile(
         metadataRecoveryIntervalMs = 10_000L,
         externalPlaybackIntervalMs = 1_000L,
         diagnosticSampleIntervalNs = 5_000_000_000L,
-        diagnosticStallTimeoutNs = 15_000_000_000L)
+        diagnosticStallTimeoutNs = 15_000_000_000L);
+
+    val preciseFrameTiming get() = this == STANDARD
 }
 
 val IslandSettings.performance: PerformanceProfile

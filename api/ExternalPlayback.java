@@ -14,6 +14,7 @@ import javax.management.JMException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
+import javax.management.openmbean.ArrayType;
 import javax.management.openmbean.CompositeData;
 import javax.management.openmbean.CompositeDataSupport;
 import javax.management.openmbean.CompositeType;
@@ -34,6 +35,8 @@ public final class ExternalPlayback implements AutoCloseable {
         "artist", SimpleType.STRING, "album", SimpleType.STRING,
         "coverUrl", SimpleType.STRING, "durationMs", SimpleType.LONG,
         "positionMs", SimpleType.LONG, "sampledAtNanos", SimpleType.LONG,
+        "recordingIds", strings(), "playbackMode", SimpleType.STRING,
+        "queueAvailable", SimpleType.BOOLEAN, "spectrumAvailable", SimpleType.BOOLEAN,
         "volumePercent", SimpleType.INTEGER, "playbackSpeed", SimpleType.DOUBLE,
         "activatedAtNanos", SimpleType.LONG, "updatedAtNanos", SimpleType.LONG);
     private static final CompositeType LYRICS_TYPE = type("ExternalPlaybackLyrics",
@@ -46,6 +49,22 @@ public final class ExternalPlayback implements AutoCloseable {
     private final String sessionId = UUID.randomUUID().toString();
     private final ObjectName name;
     private final Controls controls;
+    private final Extras extras;
+    private String[] recordingIds = {};
+    private String playbackMode = "";
+
+    /** Optional nonblocking, identity-bound sources. Return null while data is unavailable. */
+    public interface Extras {
+        default boolean queueAvailable() { return false; }
+        default boolean spectrumAvailable() { return false; }
+        default String[][] queue(Identity current) { return null; }
+        default Object[] spectrum(Identity current) { return null; }
+    }
+
+    private static ArrayType<?> strings() {
+        try { return ArrayType.getArrayType(SimpleType.STRING); }
+        catch (OpenDataException failure) { throw new ExceptionInInitializerError(failure); }
+    }
     private Track track;
     private boolean active;
     private boolean playing;
@@ -112,6 +131,8 @@ public final class ExternalPlayback implements AutoCloseable {
         int getProtocolVersion();
         CompositeData getSnapshot();
         CompositeData getSourceLyrics();
+        String[][] queue(String sessionId, long trackRevision, String uri);
+        Object[] spectrum(String sessionId, long trackRevision, String uri);
         CompositeData getLyrics();
         boolean control(String sessionId, long trackRevision, String uri, String command, long value);
         boolean submitLyrics(String sessionId, long trackRevision, String uri,
@@ -124,6 +145,11 @@ public final class ExternalPlayback implements AutoCloseable {
     }
 
     public ExternalPlayback(String provider, Controls controls) {
+        this(provider, controls, new Extras() {});
+    }
+
+    public ExternalPlayback(String provider, Controls controls, Extras extras) {
+        this.extras = Objects.requireNonNull(extras);
         require(provider != null && provider.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"), "invalid provider ID");
         this.provider = provider;
         this.controls = controls;
@@ -140,8 +166,22 @@ public final class ExternalPlayback implements AutoCloseable {
     /** Publish the selected local source. Pausing keeps active true and sets playing false. */
     public synchronized void publish(Track next, boolean active, boolean playing,
         long positionMs, int volumePercent, double playbackSpeed) {
+        publish(next, active, playing, positionMs, volumePercent, playbackSpeed, Map.of(), "");
+    }
+
+    public synchronized void publish(Track next, boolean active, boolean playing, long positionMs,
+        int volumePercent, double playbackSpeed, Map<String, String> ids, String mode) {
         checkOpen();
         Objects.requireNonNull(next, "track");
+        require(Set.of("", "sequential", "repeatAll", "repeatOne", "shuffle").contains(mode), "invalid mode");
+        require(ids.size() <= 32, "too many recording IDs");
+        var keys = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        String[] encoded = ids.entrySet().stream().map(entry -> {
+            String key = entry.getKey(), id = entry.getValue();
+            require(key.matches("[a-zA-Z][a-zA-Z0-9_.-]{0,63}") && keys.add(key) && !id.isBlank()
+                && id.length() <= 255 && id.chars().noneMatch(Character::isISOControl), "invalid recording ID");
+            return key + "=" + id;
+        }).toArray(String[]::new);
         require(positionMs >= 0 && positionMs <= MAX_TIME_MS, "positionMs must be between 0 and one year");
         require(volumePercent >= 0 && volumePercent <= 100, "volumePercent must be between 0 and 100");
         require(Double.isFinite(playbackSpeed) && playbackSpeed >= 0.1 && playbackSpeed <= 8.0,
@@ -151,6 +191,8 @@ public final class ExternalPlayback implements AutoCloseable {
         if (track == null || !track.uri().equals(next.uri()) || this.active != active || reacquiring) advanceTrack();
         if (reacquiring) activatedAtNanos = now;
         track = next;
+        recordingIds = encoded;
+        playbackMode = mode;
         this.active = active;
         this.playing = active && playing;
         this.positionMs = next.durationMs() > 0 ? Math.min(positionMs, next.durationMs()) : positionMs;
@@ -203,6 +245,8 @@ public final class ExternalPlayback implements AutoCloseable {
             Map.entry("revision", revision), Map.entry("trackRevision", trackRevision),
             Map.entry("active", usable()), Map.entry("playing", usable() && playing),
             Map.entry("uri", track == null ? "" : track.uri()),
+            Map.entry("recordingIds", recordingIds.clone()), Map.entry("playbackMode", playbackMode),
+            Map.entry("queueAvailable", queueAvailableNow()), Map.entry("spectrumAvailable", spectrumAvailableNow()),
             Map.entry("title", track == null ? "" : track.title()),
             Map.entry("artist", track == null ? "" : track.artist()),
             Map.entry("album", track == null ? "" : track.album()),
@@ -242,7 +286,10 @@ public final class ExternalPlayback implements AutoCloseable {
     }
 
     private synchronized boolean control(String session, long revision, String uri, String command, long value) {
-        if (!matches(session, revision, uri) || controls == null || command == null || !COMMANDS.contains(command)) return false;
+        if (!matches(session, revision, uri) || controls == null || command == null) return false;
+        if (!COMMANDS.contains(command) &&
+            !(command.equals("mode") && !playbackMode.isEmpty() && value >= 0 && value <= 3) &&
+            !(command.equals("queue") && queueAvailableNow() && value > 0)) return false;
         if (command.equals("seek")) value = Math.max(0, Math.min(value, track.durationMs() > 0 ? track.durationMs() : MAX_TIME_MS));
         if (command.equals("volume")) value = Math.max(0, Math.min(value, 100));
         try {
@@ -294,9 +341,72 @@ public final class ExternalPlayback implements AutoCloseable {
         }
     }
 
+    // Optional capabilities must not hide a healthy playback session if their provider fails.
+    private boolean queueAvailableNow() {
+        try { return extras.queueAvailable(); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private boolean spectrumAvailableNow() {
+        try { return extras.spectrumAvailable(); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static String[][] queueSnapshot(String[][] rows) {
+        if (rows == null || rows.length > 500) return null;
+        var tokens = new java.util.HashSet<Long>();
+        var result = new String[rows.length][];
+        for (int i = 0; i < rows.length; i++) {
+            var row = rows[i];
+            if (row == null || row.length != 3) return null;
+            row = row.clone();
+            if (row[0] == null || row[0].isEmpty() || row[0].length() > 19 ||
+                !row[0].chars().allMatch(c -> c >= '0' && c <= '9') ||
+                row[1] == null || row[1].length() > 4096 || row[2] == null || row[2].length() > 4096) return null;
+            long token = Long.parseLong(row[0]);
+            if (token <= 0 || !tokens.add(token)) return null;
+            result[i] = row;
+        }
+        return result;
+    }
+
+    private static Object[] spectrumSnapshot(Object[] data) {
+        if (data == null || data.length < 2 || data.length > 3 ||
+            !(data[0] instanceof Integer rate) || rate < 8000 || rate > 384000) return null;
+        var result = new Object[data.length];
+        result[0] = rate;
+        for (int i = 1; i < data.length; i++) {
+            if (!(data[i] instanceof float[] bins) || bins.length < 16 || bins.length > 32768) return null;
+            var copy = bins.clone();
+            for (float bin : copy) if (!Float.isFinite(bin) || bin < 0) return null;
+            result[i] = copy;
+        }
+        return result;
+    }
+
     private final class Exchange implements ExchangeMBean {
         @Override public int getProtocolVersion() { return 1; }
         @Override public CompositeData getSnapshot() { return snapshot(); }
+        @Override public String[][] queue(String session, long revision, String uri) {
+            synchronized (ExternalPlayback.this) {
+                if (!matches(session, revision, uri) || !queueAvailableNow()) return null;
+                try {
+                    var expected = identity();
+                    var result = queueSnapshot(extras.queue(expected));
+                    return isCurrent(expected) ? result : null;
+                } catch (RuntimeException unavailable) { return null; }
+            }
+        }
+        @Override public Object[] spectrum(String session, long revision, String uri) {
+            synchronized (ExternalPlayback.this) {
+                if (!matches(session, revision, uri) || !spectrumAvailableNow()) return null;
+                try {
+                    var expected = identity();
+                    var result = spectrumSnapshot(extras.spectrum(expected));
+                    return isCurrent(expected) ? result : null;
+                } catch (RuntimeException unavailable) { return null; }
+            }
+        }
         @Override public CompositeData getSourceLyrics() {
             synchronized (ExternalPlayback.this) { return lyrics(sourceLyrics, sourceLyricsRevision); }
         }

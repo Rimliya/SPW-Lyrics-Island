@@ -89,7 +89,7 @@ internal class SwingGlassMaterial(private val owner: Window, private val surface
         resize()
         // Stock Skiko creates the D3D context during playback. Warm it while the owner is hidden.
         created.renderImmediately()
-        backdrop = WindowsDesktopBackdrop(::failLater, gpu) { backdropChanged() }
+        backdrop = WindowsDesktopBackdrop(::failLater, gpu, filterUnchanged = true) { backdropChanged() }
         inputPeer = WindowsGpuInput(owner)
         input = SwingGlassInput(listOf(checkNotNull(inputPeer).component, created.canvas),
             surface, owner, ::invalidateContent)

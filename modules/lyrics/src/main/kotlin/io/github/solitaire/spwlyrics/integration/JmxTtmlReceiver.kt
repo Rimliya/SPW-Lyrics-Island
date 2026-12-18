@@ -65,7 +65,7 @@ internal class JmxTtmlReceiver(
         val track = matchingExternal(query) ?: return false
         if (document == null) return external.clear(track)
         val empty = document.isInstrumental || document.lines.isEmpty()
-        val spl = if (empty) "" else SpwLyricsEncoder.encode(document)
+        val spl = if (empty) "" else SpwLyricsEncoder.playbackSpl(document, 0, query.durationMs)
         val raw = document.rawTtml.takeUnless { empty }
         val sourceOffset = document.metadata[EXTERNAL_SOURCE_OFFSET]?.firstOrNull()?.toLongOrNull() ?: 0
         val offset = (offsetMs.toLong() + sourceOffset).coerceIn(-600_000, 600_000)

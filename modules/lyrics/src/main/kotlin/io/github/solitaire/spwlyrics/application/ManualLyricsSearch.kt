@@ -1,5 +1,6 @@
 package io.github.solitaire.spwlyrics.application
 
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import io.github.solitaire.spwlyrics.domain.*
 import io.github.solitaire.spwlyrics.provider.LyricsProvider
 import io.github.solitaire.spwlyrics.provider.ProviderSearchFailure
@@ -45,6 +46,7 @@ internal class ManualLyricsSearch(
             }
             runCatching { provider.searchManual(query, keywords, 8, report) }.getOrElse { error ->
                 if (error !is InterruptedException && !Thread.currentThread().isInterrupted) {
+                    PluginLog.taskFailure("手动搜索异常 ${provider.source}", error)
                     report(ProviderSearchFailure.status(provider.source, error))
                 }
                 emptyList()

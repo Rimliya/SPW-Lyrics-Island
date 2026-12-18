@@ -1,6 +1,9 @@
 package io.github.solitaire.spwlyrics.regression
 
 import io.github.solitaire.spwlyrics.application.AutomaticReplacementPolicy
+import io.github.solitaire.spwlyrics.application.LyricsOutputRouter
+import io.github.solitaire.spwlyrics.application.NativeTtmlReceiver
+import io.github.solitaire.spwlyrics.domain.LyricWord
 import io.github.solitaire.spwlyrics.application.LyricsLoadCoordinator
 import io.github.solitaire.spwlyrics.application.LyricsLoadPhase
 import io.github.solitaire.spwlyrics.application.LyricsRefreshBridge
@@ -54,6 +57,7 @@ internal object ManualLyricsChecks {
     """.trimIndent(), source)
 
     fun run() {
+        togetherUsesPlaybackSplWithNativeTtml()
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
         automaticContentChangesReuseFullCache()
@@ -72,6 +76,47 @@ internal object ManualLyricsChecks {
             "[00:01.250]More translation",
             "[00:01.250]Romanized",
         ))
+    }
+
+    private fun togetherUsesPlaybackSplWithNativeTtml() {
+        val song = query.copy(trackId = "41")
+        val document = LyricsDocument(source, LyricsFormat.TTML, listOf(
+            LyricLine(1000, 3000, "一二", listOf(LyricWord(1000, 1400, "一"), LyricWord(2000, 3000, "二")),
+                translation = "one two", romanization = "yi er"),
+            LyricLine(4000, 5000, "结束"),
+        ), rawTtml = "<tt/>", romanizationFirst = true)
+        val worker = Executors.newSingleThreadScheduledExecutor()
+        var submitted: Pair<String, Long>? = null
+        val native = object : NativeTtmlReceiver {
+            override fun state() = this
+            override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean {
+                submitted = rawTtml to offsetMs
+                return true
+            }
+            override fun clear(query: TrackQuery) {}
+        }
+        LyricsOutputRouter(native, isCurrent = { true }, refresh = {}, worker = worker).use { output ->
+            // An asynchronous result reaches the native renderer before SPW reloads its document.
+            output.offer(song, document, 250)
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+            check(submitted == ("<tt/>" to 250L))
+            val spl = output.render(song, document, 250)
+            check(spl == """
+                [00:01.250]<00:01.250>一<00:01.650><00:02.250>二[00:03.250]
+                [00:01.250]yi er
+                [00:01.250]one two
+                [00:04.250]结束[00:05.250]
+            """.trimIndent())
+            val selected = document.selectParts(originalAndRoman)
+            check(output.render(song, selected, 0) == """
+                [00:01.000]<00:01.000>一<00:01.400><00:02.000>二[00:03.000]
+                [00:01.000]yi er
+                [00:04.000]结束[00:05.000]
+            """.trimIndent())
+            val next = song.copy(trackId = "42", path = "/test/next.flac")
+            output.followHost(next)
+            check(output.render(next, LyricsDocument(source, LyricsFormat.PLAIN, listOf(LyricLine(text = "纯音乐"))), 0) == "")
+        }
     }
 
     private fun projectionPreservesTtml() {

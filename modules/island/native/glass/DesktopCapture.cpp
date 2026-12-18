@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <vector>
 #include "DesktopReadback.h"
+#include "DesktopDisplay.h"
 #include "DesktopViewport.h"
 #include "CaptureDiagnostics.h"
 
@@ -81,31 +82,8 @@ void releaseExclusion(HWND window) noexcept {
     if (IsWindow(window)) SetWindowDisplayAffinity(window, previous->second.original);
     exclusions.erase(previous);
 }
-com_ptr<IDXGIOutput6> colorOutput(HMONITOR monitor) {
-    com_ptr<IDXGIFactory1> factory;
-    check_hresult(CreateDXGIFactory1(__uuidof(IDXGIFactory1), factory.put_void()));
-    for (UINT a = 0;; ++a) {
-        com_ptr<IDXGIAdapter1> adapter;
-        if (factory->EnumAdapters1(a, adapter.put()) == DXGI_ERROR_NOT_FOUND) break;
-        if (!adapter) continue;
-        for (UINT o = 0;; ++o) {
-            com_ptr<IDXGIOutput> output;
-            if (adapter->EnumOutputs(o, output.put()) == DXGI_ERROR_NOT_FOUND) break;
-            if (!output) continue;
-            DXGI_OUTPUT_DESC description{};
-            check_hresult(output->GetDesc(&description));
-            if (description.Monitor != monitor) continue;
-            return output.try_as<IDXGIOutput6>();
-        }
-    }
-    throw hresult_error(E_FAIL, L"Cannot identify the capture display");
-}
-void requireSdr(com_ptr<IDXGIOutput6> const& output) {
-    if (!output) return;
-    DXGI_OUTPUT_DESC1 color{};
-    check_hresult(output->GetDesc1(&color));
-    if (color.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
-        throw hresult_error(E_NOTIMPL, L"Liquid Glass currently supports SDR displays only");
+DirectXPixelFormat captureFormat(DesktopColor color) {
+    return color.hdr ? DirectXPixelFormat::R16G16B16A16Float : DirectXPixelFormat::B8G8R8A8UIntNormalized;
 }
 
 class Capture {
@@ -116,12 +94,14 @@ class Capture {
     Request requested;
     bool stopping = false;
     std::vector<uint8_t> published;
-    std::shared_ptr<DesktopSharedTexture> publishedGpu;
+    com_ptr<ID3D12Resource> publishedGpu;
     std::wstring adapterName;
     int adapterPriority = 0;
+    bool filterUnchanged;
     std::atomic<bool> forceCpu = false;
     RECT publishedRect{};
     RECT publishedDisplay{};
+    DesktopColor publishedColor;
     uint64_t serial = 0;
     bool ready = false;
     int64_t transportUs = 0;
@@ -183,7 +163,8 @@ class Capture {
             check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(), inspectable.put()));
             auto runtimeDevice = inspectable.as<IDirect3DDevice>();
             HMONITOR monitor = nullptr;
-            com_ptr<IDXGIOutput6> displayColor;
+            DesktopDisplay display;
+            DesktopColor color;
             auto nextColorCheck = std::chrono::steady_clock::now();
             MONITORINFO monitorInfo{ sizeof(MONITORINFO) };
             GraphicsCaptureItem item{ nullptr };
@@ -202,8 +183,12 @@ class Capture {
                         __uuidof(ID3D12Device), consumer.put_void()));
                     if (!readback.shareWith(consumer.get()))
                         gpuFallback("D3D11 fence initialization", readback.sharingFailure());
+                    else if (filterUnchanged) {
+                        try { readback.filterUnchanged(device.get()); }
+                        catch (...) { diagnostics.record("crop comparison", winrt::to_hresult()); }
+                    }
                 } catch (hresult_error const& error) {
-                    gpuFallback("D3D12CreateDevice for sharing", error.code()); readback.useCpu();
+                    gpuFallback("D3D12 sharing initialization", error.code()); readback.useCpu();
                 } catch (...) { gpuFallback("D3D12 sharing initialization", winrt::to_hresult()); readback.useCpu(); }
             }
             DesktopViewport viewport;
@@ -212,8 +197,19 @@ class Capture {
             RECT previousCrop{};
             uint64_t desktopVersion = 0, submittedVersion = 0;
             int64_t desktopTime = 0;
+            const auto invalidateCrops = [&] {
+                {
+                    std::lock_guard lock(mutex);
+                    if (ready) publishedSignal->notify();
+                    ready = false;
+                    publishedGpu = nullptr;
+                }
+                readback.reset();
+                submittedVersion = 0;
+                previousCrop = {};
+            };
             const auto closeSession = [&] {
-                { std::lock_guard lock(mutex); ready = false; publishedGpu.reset(); }
+                invalidateCrops();
                 try { if (pool) pool.FrameArrived(frameArrived); } catch (...) { diagnostics.record("release.FrameArrived", winrt::to_hresult()); }
                 try { if (item) item.Closed(itemClosed); } catch (...) { diagnostics.record("release.ItemClosed", winrt::to_hresult()); }
                 try { if (heldFrame) heldFrame.Close(); } catch (...) { diagnostics.record("release.Frame", winrt::to_hresult()); }
@@ -221,8 +217,86 @@ class Capture {
                 try { if (session) session.Close(); } catch (...) { diagnostics.record("release.Session", winrt::to_hresult()); }
                 try { if (pool) pool.Close(); } catch (...) { diagnostics.record("release.Pool", winrt::to_hresult()); }
                 session = nullptr; pool = nullptr; item = nullptr;
-                desktop = nullptr; readback.reset(); viewport.reset();
+                desktop = nullptr; viewport.reset();
                 contentWidth = 0; contentHeight = 0;
+            };
+            const auto updateSession = [&](RECT desired, bool exclusionsChanged) {
+                const auto nextMonitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO nextInfo{ sizeof(MONITORINFO) };
+                check_bool(GetMonitorInfoW(nextMonitor, &nextInfo));
+                const bool restart = !pool || nextMonitor != monitor || exclusionsChanged ||
+                    !EqualRect(&nextInfo.rcMonitor, &monitorInfo.rcMonitor);
+                const auto now = std::chrono::steady_clock::now();
+                if (!restart && now < nextColorCheck && display.current()) return;
+
+                const auto nextColor = display.read(nextMonitor, restart);
+                nextColorCheck = now + std::chrono::seconds(1);
+                if (!restart && color.hdr == nextColor.hdr) {
+                    // Retire in-flight conversions but keep the last complete image
+                    // visible until the same desktop has been mapped at the new exposure.
+                    if (color.whiteLevel != nextColor.whiteLevel) {
+                        readback.reset();
+                        previousCrop = {};
+                    }
+                    color = nextColor;
+                    return;
+                }
+                closeSession();
+                monitor = nextMonitor;
+                monitorInfo = nextInfo;
+                color = nextColor;
+                const auto interop = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+                check_hresult(interop->CreateForMonitor(monitor, guid_of<GraphicsCaptureItem>(), put_abi(item)));
+                closedSignal = std::make_shared<std::atomic<bool>>(false);
+                itemClosed = item.Closed([closed = closedSignal, wake = signal](auto const&, auto const&) {
+                    closed->store(true);
+                    wake->notify();
+                });
+                pool = Direct3D11CaptureFramePool::CreateFreeThreaded(runtimeDevice, captureFormat(color), 3, item.Size());
+                frameArrived = pool.FrameArrived([wake = signal](auto const&, auto const&) { wake->notify(); });
+                session = pool.CreateCaptureSession(item);
+                session.IsCursorCaptureEnabled(false);
+                session.IsBorderRequired(false);
+                if (auto limited = session.try_as<IGraphicsCaptureSession5>())
+                    limited.MinUpdateInterval(std::chrono::milliseconds(0));
+                session.StartCapture();
+            };
+            unsigned restartAttempts = 0;
+            const auto acquireDesktop = [&] {
+                Direct3D11CaptureFrame latest{ nullptr };
+                while (auto frame = pool.TryGetNextFrame()) {
+                    if (latest) latest.Close();
+                    latest = std::move(frame);
+                }
+                if (!latest) return;
+                const auto size = latest.ContentSize();
+                auto accessSurface = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+                com_ptr<ID3D11Texture2D> texture;
+                check_hresult(accessSurface->GetInterface(IID_PPV_ARGS(texture.put())));
+                D3D11_TEXTURE2D_DESC description{};
+                texture->GetDesc(&description);
+                if (description.Format != color.format())
+                    throw hresult_error(E_UNEXPECTED, L"Unexpected desktop capture pixel format");
+                if (heldFrame) heldFrame.Close();
+                if (size.Width != static_cast<int>(description.Width) || size.Height != static_cast<int>(description.Height)) {
+                    invalidateCrops();
+                    viewport.reset();
+                    desktop = nullptr;
+                    heldFrame = nullptr;
+                    texture = nullptr;
+                    accessSurface = nullptr;
+                    latest.Close();
+                    if (size.Width > 0 && size.Height > 0)
+                        pool.Recreate(runtimeDevice, captureFormat(color), 3, size);
+                    return;
+                }
+                heldFrame = std::move(latest);
+                desktop = std::move(texture);
+                contentWidth = size.Width;
+                contentHeight = size.Height;
+                desktopTime = heldFrame.SystemRelativeTime().count();
+                ++desktopVersion;
+                restartAttempts = 0;
             };
             try {
                 for (;;) {
@@ -241,7 +315,7 @@ class Capture {
                     if (!request.owner || request.width <= 0 || request.height <= 0) continue;
                     if (forceCpu.load() && readback.shared()) {
                         readback.useCpu(); submittedVersion = 0; previousCrop = {};
-                        std::lock_guard lock(mutex); ready = false; publishedGpu.reset();
+                        std::lock_guard lock(mutex); ready = false; publishedGpu = nullptr;
                     }
                     if (request.width > 16384 || request.height > 16384 ||
                         static_cast<uint64_t>(request.width) * request.height * 4 > 64'000'000)
@@ -263,68 +337,21 @@ class Capture {
                     const auto origin = clientOrigin(request.owner);
                     RECT desired{ origin.x + request.x, origin.y + request.y,
                         origin.x + request.x + request.width, origin.y + request.y + request.height };
-                    const auto nextMonitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
-                    MONITORINFO nextInfo{ sizeof(MONITORINFO) };
-                    check_bool(GetMonitorInfoW(nextMonitor, &nextInfo));
-                    if (nextMonitor != monitor || exclusionsChanged || !EqualRect(&nextInfo.rcMonitor, &monitorInfo.rcMonitor)) {
+                    try {
+                        if (pool && closedSignal->load())
+                            throw hresult_error(RO_E_CLOSED, L"The captured display is no longer available");
+                        updateSession(desired, exclusionsChanged);
+                        acquireDesktop();
+                    } catch (hresult_error const& error) {
+                        // An HDR toggle can briefly remove the old display before its replacement exists.
+                        const auto code = error.code();
+                        const bool transient = code == RO_E_CLOSED || code == DXGI_ERROR_NOT_FOUND ||
+                            code == DXGI_ERROR_ACCESS_LOST || code == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE ||
+                            code == HRESULT_FROM_WIN32(ERROR_INVALID_MONITOR_HANDLE) || !display.current() ||
+                            closedSignal->load();
+                        if (!transient || code == E_ACCESSDENIED || ++restartAttempts > 6) throw;
                         closeSession();
-                        monitor = nextMonitor;
-                        monitorInfo = nextInfo;
-                        displayColor = colorOutput(monitor);
-                        requireSdr(displayColor);
-                        nextColorCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-                        const auto interop = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-                        check_hresult(interop->CreateForMonitor(monitor, guid_of<GraphicsCaptureItem>(), put_abi(item)));
-                        closedSignal = std::make_shared<std::atomic<bool>>(false);
-                        itemClosed = item.Closed([closed = closedSignal, wake = signal](auto const&, auto const&) {
-                            closed->store(true); wake->notify();
-                        });
-                        pool = Direct3D11CaptureFramePool::CreateFreeThreaded(runtimeDevice,
-                            DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, item.Size());
-                        frameArrived = pool.FrameArrived([wake = signal](auto const&, auto const&) { wake->notify(); });
-                        session = pool.CreateCaptureSession(item);
-                        session.IsCursorCaptureEnabled(false);
-                        session.IsBorderRequired(false);
-                        if (auto limited = session.try_as<IGraphicsCaptureSession5>())
-                            limited.MinUpdateInterval(std::chrono::milliseconds(0));
-                        session.StartCapture();
-                    }
-                    if (closedSignal->load()) throw hresult_error(E_FAIL, L"The captured display is no longer available");
-                    if (std::chrono::steady_clock::now() >= nextColorCheck) {
-                        requireSdr(displayColor);
-                        nextColorCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-                    }
-                    bool resized = false;
-                    winrt::Windows::Graphics::SizeInt32 newSize{};
-                    Direct3D11CaptureFrame latest{ nullptr };
-                    while (auto frame = pool.TryGetNextFrame()) {
-                        if (latest) latest.Close();
-                        latest = std::move(frame);
-                    }
-                    if (latest) {
-                        const auto size = latest.ContentSize();
-                        auto accessSurface = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-                        com_ptr<ID3D11Texture2D> texture;
-                        check_hresult(accessSurface->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()));
-                        D3D11_TEXTURE2D_DESC description{};
-                        texture->GetDesc(&description);
-                        if (size.Width != static_cast<int>(description.Width) || size.Height != static_cast<int>(description.Height)) {
-                            newSize = size; resized = true; latest.Close();
-                        } else {
-                            if (heldFrame) heldFrame.Close();
-                            heldFrame = std::move(latest); desktop = std::move(texture);
-                            contentWidth = size.Width; contentHeight = size.Height;
-                            desktopTime = heldFrame.SystemRelativeTime().count();
-                            ++desktopVersion;
-                        }
-                    }
-                    if (resized) {
-                        { std::lock_guard lock(mutex); ready = false; }
-                        if (heldFrame) heldFrame.Close();
-                        heldFrame = nullptr; readback.reset(); viewport.reset();
-                        if (newSize.Width > 0 && newSize.Height > 0)
-                            pool.Recreate(runtimeDevice, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, newSize);
-                        desktop = nullptr;
+                        WaitForSingleObject(signal->event, 100 * restartAttempts);
                         continue;
                     }
                     if (!desktop) continue;
@@ -333,14 +360,17 @@ class Capture {
                     const RECT crop = viewport.select(desired, available);
                     const int width = crop.right - crop.left, height = crop.bottom - crop.top;
                     if (width <= 0 || height <= 0) continue;
-                    if (readback.takeLatest(context.get(), completed)) {
+                    const bool received = readback.takeLatest(context.get(), completed);
+                    if (received) {
                         // The worker is the only writer; comparison can run beside the UI's
                         // read-only copy. Hold the publication lock only for the atomic swap.
-                        if (completed.shared || !ready || !EqualRect(&publishedRect, &completed.crop) || published != completed.pixels) {
+                        if (completed.snapshot || !ready || publishedColor.whiteLevel != color.whiteLevel ||
+                            !EqualRect(&publishedRect, &completed.crop) || published != completed.pixels) {
                             std::lock_guard lock(mutex);
-                            published.swap(completed.pixels); publishedGpu = std::move(completed.shared);
+                            published.swap(completed.pixels); publishedGpu = std::move(completed.snapshot);
                             publishedRect = completed.crop;
                             publishedDisplay = available;
+                            publishedColor = color;
                             ++serial;
                             publishedSourceTime = completed.sourceTime;
                             publishedTime = clock100ns();
@@ -352,7 +382,7 @@ class Capture {
                     if (desktopVersion != submittedVersion || !EqualRect(&crop, &previousCrop)) {
                         try { if (readback.submit(device.get(), context.get(), desktop.get(), crop,
                             POINT{ monitorInfo.rcMonitor.left, monitorInfo.rcMonitor.top },
-                            desktopTime, desktopVersion != submittedVersion ? desktopTime : clock100ns())) {
+                            desktopTime, desktopVersion != submittedVersion ? desktopTime : clock100ns(), color)) {
                             submittedVersion = desktopVersion; previousCrop = crop;
                         } } catch (hresult_error const& error) {
                             if (!readback.shared()) throw;
@@ -364,6 +394,8 @@ class Capture {
                             gpuFallback("Shared texture submission", winrt::to_hresult());
                             forceCpu.store(true); signal->notify();
                         }
+                    } else if (received) {
+                        readback.prepareNext();
                     }
                 }
             } catch (...) { closeSession(); throw; }
@@ -384,8 +416,8 @@ class Capture {
         if (apartment) uninit_apartment();
     }
 public:
-    explicit Capture(std::wstring adapter = {}, int priority = 0)
-        : adapterName(std::move(adapter)), adapterPriority(priority), worker([this] { run(); }) {}
+    explicit Capture(std::wstring adapter = {}, int priority = 0, bool filter = false)
+        : adapterName(std::move(adapter)), adapterPriority(priority), filterUnchanged(filter), worker([this] { run(); }) {}
     ~Capture() { finish(); }
     void finish() { stop(); if (worker.joinable()) worker.join(); }
     int diagnostic(char* buffer, int capacity) { return diagnostics.take(buffer, capacity); }
@@ -402,9 +434,8 @@ public:
     }
     void request(HWND owner, HWND input, int x, int y, int width, int height) {
         std::lock_guard lock(mutex);
-        auto& previous = requested;
-        if (previous.owner == owner && previous.input == input && previous.x == x && previous.y == y &&
-            previous.width == width && previous.height == height) { signal->notify(); return; }
+        // The caller coalesces requests using screen position and DPI too. A move
+        // can require a fresh clientOrigin even when the local rectangle is identical.
         requested = { owner, input, x, y, width, height };
         signal->notify();
     }
@@ -414,7 +445,9 @@ public:
         metadata[0] = serial; metadata[1] = publishedRect.left; metadata[2] = publishedRect.top;
         metadata[3] = publishedRect.right - publishedRect.left; metadata[4] = publishedRect.bottom - publishedRect.top;
         metadata[5] = origin.x; metadata[6] = origin.y; metadata[7] = transportUs;
-        metadata[8] = 0; metadata[9] = publishedGpu ? 1 : 0;
+        metadata[8] = 0;
+        // The sample result distinguishes GPU/CPU. Slot 9 carries the color of this exact crop.
+        metadata[9] = !publishedColor.hdr ? 0 : publishedColor.whiteLevel ? int64_t(publishedColor.whiteLevel) : -1;
         metadata[10] = publishedDisplay.left; metadata[11] = publishedDisplay.top;
         metadata[12] = publishedDisplay.right; metadata[13] = publishedDisplay.bottom;
         metadata[14] = publishedSourceTime;
@@ -430,8 +463,9 @@ public:
         describe(metadata);
         if (previousSerial == serial) return 0;
         if (publishedGpu) {
-            *gpuLease = new std::shared_ptr<DesktopSharedTexture>(publishedGpu);
-            metadata[8] = reinterpret_cast<int64_t>(publishedGpu->resource.get());
+            publishedGpu->AddRef();
+            *gpuLease = publishedGpu.get();
+            metadata[8] = reinterpret_cast<int64_t>(publishedGpu.get());
             return 4;
         }
         if (!pixels || capacity < static_cast<int>(published.size())) return 2;
@@ -466,10 +500,14 @@ __declspec(dllexport) void* GlassCreateGpuWithPreference(wchar_t const* adapter,
     try { creationFailure = S_OK; return new Capture(adapter ? adapter : L"", priority); }
     catch (...) { creationFailure = winrt::to_hresult(); return nullptr; }
 }
+__declspec(dllexport) void* GlassCreateDialogGpu(wchar_t const* adapter, int priority) noexcept {
+    try { creationFailure = S_OK; return new Capture(adapter ? adapter : L"", priority, true); }
+    catch (...) { creationFailure = winrt::to_hresult(); return nullptr; }
+}
 __declspec(dllexport) HRESULT GlassCreationError() noexcept { return creationFailure; }
 __declspec(dllexport) void GlassUseCpu(void* capture) noexcept { static_cast<Capture*>(capture)->useCpu(); }
 __declspec(dllexport) void GlassReleaseGpu(void* lease) noexcept {
-    delete static_cast<std::shared_ptr<DesktopSharedTexture>*>(lease);
+    if (lease) static_cast<ID3D12Resource*>(lease)->Release();
 }
 __declspec(dllexport) void GlassRequest(void* capture, HWND owner, HWND input, int x, int y, int width, int height) noexcept {
     static_cast<Capture*>(capture)->request(owner, input, x, y, width, height);

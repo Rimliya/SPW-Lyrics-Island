@@ -12,6 +12,21 @@ import kotlin.test.*
 class LyricsLoadCoordinatorTest {
     @TempDir lateinit var directory: Path
 
+    @Test fun plainHostLyricsUseCurrentDurationAndPreserveText() {
+        val query = TrackQuery("Song", listOf("Singer"), "")
+        val plain = LyricsDocument(LyricsSource.LOCAL, LyricsFormat.PLAIN,
+            listOf(LyricLine(text = "Original", translation = "Translation", romanization = "Romanized")))
+        LyricsLoadCoordinator(FileLyricsCache(directory), LyricsResolver(emptyList()), object : LyricsRefreshBridge {
+            override fun reloadCurrentLyrics() = true
+        }).use { coordinator ->
+            fun load(duration: Long?) = coordinator.onLoad(query.copy(durationMs = duration),
+                LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.MANUAL_ONLY, localTtml = { plain })
+            assertEquals("[00:00.000]Original[99:59.999]", load(null)?.lines()?.first())
+            assertEquals(listOf("[00:00.000]Original[02:00.500]", "[00:00.000]Translation",
+                "[00:00.000]Romanized"), load(120500)?.lines())
+        }
+    }
+
     @Test fun lateCacheLookupCannotReturnPreviousTrackLyrics() {
         val first = TrackQuery("A", listOf("artist"), "album", path = "D:/A.flac")
         val second = first.copy(title = "B", path = "D:/B.flac")

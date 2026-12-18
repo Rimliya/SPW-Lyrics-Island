@@ -254,10 +254,7 @@ tasks.register<Exec>("buildSpout") {
 }
 tasks.register<Exec>("buildWindowsGlass") {
     val output = layout.buildDirectory.file("native/spw-island-glass.dll")
-    inputs.file("modules/island/native/glass/DesktopCapture.cpp")
-    inputs.file("modules/island/native/glass/DesktopReadback.h")
-    inputs.file("modules/island/native/glass/DesktopViewport.h")
-    inputs.file("modules/island/native/glass/DesktopSharedTexture.h")
+    inputs.files(fileTree("modules/island/native/glass") { include("*.cpp", "*.h") })
     inputs.file("modules/island/tools/build-glass.ps1")
     outputs.file(output)
     onlyIf { isWindows }

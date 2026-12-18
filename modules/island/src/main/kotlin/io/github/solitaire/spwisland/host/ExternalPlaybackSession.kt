@@ -52,7 +52,7 @@ internal class ExternalPlaybackSession(
     }
 
     @Synchronized override fun snapshot(): PlaybackSnapshot =
-        if (current == null) host.snapshot() else timeline.snapshot()
+        current?.let { timeline.snapshot().copy(playbackMode = it.playbackMode) } ?: host.snapshot()
 
     @Synchronized fun seekPreview(track: ExternalPlayback, positionMs: Long) {
         if (!closed && current?.identity == track.identity) timeline.seek(positionMs)

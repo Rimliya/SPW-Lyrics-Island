@@ -16,7 +16,7 @@ internal class IslandGpuScene : AutoCloseable {
     val glassFailure get() = background.glassFailure
     val glassWaitingForCrop get() = background.waitingForCrop
 
-    fun paint(canvas: Canvas, frame: IslandGpuFrame, hover: IslandHoverGeometry.Frame, scaleY: Double,
+    fun paint(canvas: Canvas, frame: IslandGpuFrame, hover: IslandHoverGeometry.Frame,
               backdrop: WindowsDesktopBackdrop.Sample? = null, context: DirectContext? = null) {
         if (frame.width <= 0 || frame.height <= 0) return
         val bounds = hover.shape.bounds2D
@@ -25,40 +25,24 @@ internal class IslandGpuScene : AutoCloseable {
             canvas.clipPath(resources.path(hover.shape), ClipMode.INTERSECT, true)
             val palette = IslandPalette.from(frame.settings, frame.snapshot.metadata.coverRgb,
                 frame.snapshot.metadata.cover)
-            val liquid = background.draw(canvas, frame, hover, palette, backdrop)
+            val liquid = background.draw(canvas, frame, hover, palette, backdrop, context)
             lyrics.adaptiveContrast.begin(if (liquid) background.materialShader else null,
                 canvas.localToDeviceAsMatrix33, context)
             resources.layer(canvas, Rect.makeXYWH(0f, hover.contentOffsetY.toFloat(), frame.width.toFloat(), frame.height.toFloat()),
                 hover.contentOpacity.toFloat()) {
                 canvas.translate(0f, hover.contentOffsetY.toFloat())
                 canvas.clipRect(Rect.makeWH(frame.width.toFloat(), frame.height.toFloat()), ClipMode.INTERSECT, true)
-                content(canvas, frame, palette, scaleY)
+                content(canvas, frame, palette, hover)
             }
             if (liquid) background.drawHighlight(canvas, hover)
         }
     }
 
-    private fun content(canvas: Canvas, frame: IslandGpuFrame, palette: IslandPalette, scaleY: Double) {
-        val outerWidth = frame.animatedWidth.toFloat()
-        val contentHeight = frame.animatedHeight.toFloat()
-        val outerX = when (frame.anchor.horizontal) {
-            HorizontalAnchor.LEFT -> 0f
-            HorizontalAnchor.CENTER -> frame.width / 2f - outerWidth / 2
-            HorizontalAnchor.RIGHT -> frame.width - outerWidth
-        }
-        val inset = IslandGeometry.frameInset(frame.animatedHeight, frame.settings.shape, frame.settings.cornerRoundness).toFloat()
-        val contentWidth = (outerWidth - inset * 2).coerceAtLeast(1f)
-        val contentX = outerX + inset
-        val contentY = when (frame.anchor.vertical) {
-            VerticalAnchor.TOP -> 0f
-            VerticalAnchor.CENTER -> frame.height / 2f - contentHeight / 2
-            VerticalAnchor.BOTTOM -> frame.height - contentHeight
-        }
-        val lyricHeight = (contentHeight - frame.expansion * IslandTextBlock.EXPANDED_HEIGHT).toFloat().coerceAtLeast(1f)
+    private fun content(canvas: Canvas, frame: IslandGpuFrame, palette: IslandPalette, hover: IslandHoverGeometry.Frame) {
+        val (contentX, contentY, contentWidth, lyricHeight) = frame.content
         val layout = IslandContentLayout.from(frame.lyrics.blocks.first().mainLineHeight, frame.settings.showsSides)
         canvas.scoped {
-            canvas.clipPath(resources.path(IslandGeometry.silhouette(frame.width, frame.height, frame.settings.shape,
-                frame.settings.cornerRoundness, frame.settings.squircle)), ClipMode.INTERSECT, true)
+            canvas.clipPath(resources.path(hover.lyrics), ClipMode.INTERSECT, true)
             canvas.translate(contentX, contentY)
             sides.leading(canvas, frame.settings, frame.snapshot.metadata.cover, frame.bands,
                 layout.leadingCenterX, lyricHeight / 2, layout.leadingSize, palette)
@@ -67,8 +51,8 @@ internal class IslandGpuScene : AutoCloseable {
             sides.trailing(canvas, frame.settings, frame.snapshot, frame.bands, layout.statusCenterX(contentWidth),
                 lyricHeight / 2, layout.leadingSize, palette, frame.settings.performance.animateLayout)
         }
-        controls.draw(canvas, frame, contentX, contentY, contentWidth, lyricHeight, layout.infoInset, scaleY)
+        controls.draw(canvas, frame)
     }
 
-    override fun close() { controls.close(); lyrics.adaptiveContrast.close(); background.close(); resources.close() }
+    override fun close() { lyrics.adaptiveContrast.close(); background.close(); resources.close() }
 }

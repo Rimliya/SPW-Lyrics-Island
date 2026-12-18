@@ -19,62 +19,65 @@ internal class IslandLiquidGlass : AutoCloseable {
     private var paint: Paint? = null
     private var materialEffect: RuntimeEffect? = null
     private var materialBuilder: RuntimeShaderBuilder? = null
-    private var materialKey: Any? = null
+    private data class MaterialKey(val opacity: Int, val progress: Float, val shade: Int, val tint: Int)
+    private var materialKey: MaterialKey? = null
     var materialShader: Shader? = null
         private set
-    private var shaderKey: Any? = null
+    private var contourGeneration = -1L
+    private var backgroundGeneration = -1L
+    private var lensSize = 0f
+    private var direct: DirectContext? = null
     private var deviceScale = 1f
     var failure: String? = null
         private set
 
     fun draw(canvas: Canvas, path: Path, shape: Shape, geometry: Any, nominalSize: Float,
              sample: WindowsDesktopBackdrop.Sample, opacity: Int, progress: Float,
-             progressOpacity: Float, width: Int, surfaceColor: Int = 0xff000000.toInt()): Boolean {
+             progressOpacity: Float, width: Int, surfaceColor: Int = 0xff000000.toInt(),
+             context: DirectContext? = null): Boolean {
         if (failure != null) return false
-        val pixels = sample.pixels
         val bounds = path.bounds
-        if (!bounds.left.isFinite() || !bounds.top.isFinite() || !bounds.right.isFinite() ||
-            !bounds.bottom.isFinite() || bounds.width <= 0f || bounds.height <= 0f ||
-            pixels.width <= 0 || pixels.height <= 0 ||
-            !sample.scaleX.isFinite() || !sample.scaleY.isFinite() ||
-            sample.scaleX <= 0f || sample.scaleY <= 0f) return false
-        if (sample.islandX + bounds.left * sample.scaleX < pixels.x - 1 ||
-            sample.islandY + bounds.top * sample.scaleY < pixels.y - 1 ||
-            sample.islandX + bounds.right * sample.scaleX > pixels.x + pixels.width + 1 ||
-            sample.islandY + bounds.bottom * sample.scaleY > pixels.y + pixels.height + 1) return false
+        if (!sample.covers(bounds.left, bounds.top, bounds.right, bounds.bottom,
+                IslandGlassShaders.CAPTURE_PADDING)) return false
         return try {
             val program = builder ?: run {
                 val compiled = RuntimeEffect.makeForShader(IslandGlassShaders.LENS)
                 effect = compiled
                 RuntimeShaderBuilder(compiled).also { builder = it }
             }
-            contour.update(path, shape, geometry, sample.scaleX, sample.scaleY)
-            background.update(sample)
-            val nextKey = listOf(contour.generation, background.generation, nominalSize)
+            contour.update(path, shape, geometry, sample.scaleX, sample.scaleY, context)
+            if (context == null) background.update(sample)
+            else background.update(sample, bounds) { w, h ->
+                Surface.makeRenderTarget(context, true, ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
+            }
+            val geometryChanged = contourGeneration != contour.generation || lensSize != nominalSize
             val target = paint ?: Paint().apply { isAntiAlias = true }.also { paint = it }
-            if (shaderKey != nextKey) {
+            if (geometryChanged) {
                 program.child("contour", checkNotNull(contour.shader))
-                program.child("coverage", checkNotNull(contour.coverage))
                 program.uniform("fieldScale", sample.scaleX, sample.scaleY)
                 program.uniform("fieldOrigin", contour.originX, contour.originY)
-                program.child("content", checkNotNull(background.shader))
-                program.child("edgeContent", checkNotNull(background.edgeShader))
-                program.uniform("center", (bounds.left + bounds.right) / 2f, (bounds.top + bounds.bottom) / 2f)
-                program.uniform("halfSize", (bounds.width / 2f).coerceAtLeast(.001f),
-                    (bounds.height / 2f).coerceAtLeast(.001f))
                 // Shared optics scale down only while the existing shape collapses.
                 val collapseScale = (minOf(bounds.width, bounds.height) / nominalSize.coerceAtLeast(.001f))
                     .coerceIn(.0001f, 1f)
                 program.uniform("refractionHeight", IslandGlassShaders.LENS_HEIGHT * collapseScale)
+                program.uniform("blurTransitionHeight", IslandGlassShaders.BLUR_TRANSITION_HEIGHT * collapseScale)
                 program.uniform("refractionAmount", -IslandGlassShaders.LENS_AMOUNT * collapseScale)
-                program.uniform("depthEffect", 0f)
-                // Keep upstream's seven samples, but respect the requested faint dispersion.
-                program.uniform("chromaticAberration", .2f / IslandGlassShaders.LENS_AMOUNT)
-                val next = program.makeShader()
-                try { target.shader = next } catch (error: Throwable) {
-                    IslandLog.failure("IslandLiquidGlass", "caught.error", error); next.close(); throw error }
-                shader?.close(); shader = next; shaderKey = nextKey
+                program.uniform("chromaticSpread", IslandGlassShaders.CHROMATIC_SPREAD * collapseScale)
+                contourGeneration = contour.generation
+                lensSize = nominalSize
             }
+            val imageChanged = backgroundGeneration != background.generation
+            if (imageChanged) {
+                background.bind(program)
+                backgroundGeneration = background.generation
+            }
+            if (geometryChanged || imageChanged) {
+                val next = program.makeShader()
+                shader?.close()
+                shader = next
+                materialKey = null
+            }
+            direct = context
             deviceScale = sample.scaleY
             target.shader = material(opacity, progress, progressOpacity, width, surfaceColor)
             canvas.drawPath(path, target)
@@ -87,7 +90,7 @@ internal class IslandLiquidGlass : AutoCloseable {
         // With no visible fill, playback time does not change any material pixel.
         val shade = (25.5f * progressOpacity).roundToInt().coerceIn(0, 255)
         val progressX = if (shade == 0) 0f else width * progress
-        val nextKey = listOf(shaderKey, opacity, progressX, shade, surfaceColor)
+        val nextKey = MaterialKey(opacity, progressX, shade, surfaceColor)
         if (materialKey == nextKey) return checkNotNull(materialShader)
         val program = materialBuilder ?: run {
             val compiled = RuntimeEffect.makeForShader(IslandGlassShaders.MATERIAL)
@@ -109,7 +112,7 @@ internal class IslandLiquidGlass : AutoCloseable {
         if (failure != null) return
         try {
             val renderer = highlight ?: IslandGlassHighlight().also { highlight = it }
-            renderer.draw(canvas, path, contour, deviceScale)
+            renderer.draw(canvas, path, contour, deviceScale, direct)
         } catch (error: Throwable) {
             IslandLog.failure("IslandLiquidGlass", "caught.error", error); disable(error) }
     }
@@ -121,6 +124,7 @@ internal class IslandLiquidGlass : AutoCloseable {
     }
 
     override fun close() {
+        direct = null
         paint?.close(); paint = null
         materialShader?.close(); materialShader = null
         materialBuilder?.close(); materialBuilder = null
@@ -129,6 +133,8 @@ internal class IslandLiquidGlass : AutoCloseable {
         highlight?.close(); highlight = null
         contour.close(); background.close()
         builder?.close(); builder = null
-        effect?.close(); effect = null; shaderKey = null
+        effect?.close(); effect = null
+        contourGeneration = -1L
+        backgroundGeneration = -1L
     }
 }

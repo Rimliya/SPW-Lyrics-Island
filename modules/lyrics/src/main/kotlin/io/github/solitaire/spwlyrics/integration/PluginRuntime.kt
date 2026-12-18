@@ -48,6 +48,9 @@ import io.github.solitaire.spwlyrics.integration.hostui.HostUiIntegration
 import io.github.solitaire.spwlyrics.storage.FileLyricsDelaySettings
 import io.github.solitaire.spwlyrics.storage.LyricsUiStateStore
 import io.github.solitaire.spwlyrics.storage.FileTimingCalibrationStore
+import io.github.solitaire.spwlyrics.diagnostics.LogFiles
+import io.github.solitaire.spwlyrics.diagnostics.LogWriter
+import io.github.solitaire.spwlyrics.diagnostics.PluginLog
 import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -55,6 +58,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 object PluginRuntime {
+    @Volatile private var logs: LogWriter? = null
+    private val exporting = java.util.concurrent.atomic.AtomicReference<LogWriter?>()
     @Volatile private var coordinator: LyricsLoadCoordinator? = null
     @Volatile private var startupRecovery: LyricsStartupRecovery? = null
     @Volatile private var startupRecoveryExecutor: ScheduledExecutorService? = null
@@ -85,6 +90,22 @@ object PluginRuntime {
     @OptIn(UnstableSpwWorkshopApi::class)
     fun install() {
         if (coordinator != null) return
+        val writer = LogWriter(LogFiles(DataDirectory.root))
+        logs = writer
+        PluginLog.attach(writer)
+        writer.prune()
+        try {
+            installSession(writer)
+            PluginLog.info("启动歌词模块 Java ${Runtime.version().feature()}")
+        } catch (error: Throwable) {
+            PluginLog.warning("启动歌词模块失败", error)
+            runCatching { close() }.onFailure(error::addSuppressed)
+            throw error
+        }
+    }
+
+    @OptIn(UnstableSpwWorkshopApi::class)
+    private fun installSession(writer: LogWriter) {
         val root = DataDirectory.root
         val cacheDirectory = root.resolve("cache")
         val cache = FileLyricsCache(cacheDirectory)
@@ -95,7 +116,7 @@ object PluginRuntime {
         settings = PluginSettings(WorkshopApi.manager.createConfigManager(), {
             coordinator?.selectionChanged()
             coordinator?.currentQuery()?.let { precache?.trackChanged(it, force = true) }
-        }, ::toastWarning, onContentChanged = { selectionChanged ->
+        }, ::toastWarning, onLogLevel = writer::configure, onContentChanged = { selectionChanged ->
             java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadDefaultContent() }
             if (!selectionChanged) coordinator?.contentChanged()
         })
@@ -289,6 +310,26 @@ object PluginRuntime {
     }
     fun openWorkspace() = workspace?.open(LyricsToolPage.BATCH)
     fun timingSeeked() { timingPlayback?.seeked() }
+    fun exportLogs() {
+        val writer = logs ?: return
+        if (!exporting.compareAndSet(null, writer)) return
+        writer.export().whenCompleteAsync { path, failure ->
+            try {
+                if (logs !== writer) return@whenCompleteAsync
+                if (failure != null) {
+                    PluginLog.warning("导出日志失败", failure)
+                    toastWarning("日志导出失败，请检查插件目录的写入权限和剩余空间。")
+                } else {
+                    val opened = CacheFolderOpener(path.parent).open()
+                    val message = if (opened) "歌词日志已导出到 ${path.fileName}" else "歌词日志已保存到 $path"
+                    runCatching { WorkshopApi.ui.toast(message, WorkshopApi.Ui.ToastType.Success) }
+                }
+            } finally {
+                exporting.compareAndSet(writer, null)
+            }
+        }
+    }
+
     fun openCacheFolder() {
         if (cacheFolderOpener?.open() != true) toastWarning("无法打开 SPW Lyrics 本地缓存文件夹。")
     }
@@ -372,8 +413,21 @@ object PluginRuntime {
 
     @Synchronized
     fun close() {
+        val writer = logs
+        logs = null
+        exporting.compareAndSet(writer, null)
+        try {
+            closeSession()
+        } finally {
+            PluginLog.info("停用歌词模块")
+            PluginLog.detach()
+            writer?.close()
+        }
+    }
+
+    private fun closeSession() {
         runCatching { lyricsReloadClock?.close() }.onFailure {
-            System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "清理歌词时钟 Hook 失败", it)
+            PluginLog.hostWarning("清理歌词时钟 Hook 失败", it)
         }
         lyricsReloadClock = null
         externalTask?.cancel(false); externalTask = null
@@ -456,7 +510,7 @@ object PluginRuntime {
             }
             if (next != null) hostRestorePending = false
             externalSourceRevision = sourceRevision
-        }
+        }.onFailure { PluginLog.taskFailure("外部播放同步失败", it) }
     }
 
     private fun loadExternal(track: ExternalPlayback, target: LyricsLoadCoordinator) {
@@ -484,7 +538,7 @@ object PluginRuntime {
     }.getOrNull()
 
     private fun ExternalPlayback.toQuery() = TrackQuery(title, TrackQuery.splitArtists(artist), album,
-        durationMs = durationMs.takeIf { it > 0 }, trackId = uri,
+        durationMs = durationMs.takeIf { it > 0 }, trackId = uri, externalIds = recordingIds,
         playbackProvider = provider, playbackUri = uri, playbackSessionId = sessionId, playbackTrackRevision = trackRevision,
         playbackObjectName = sourceName.canonicalName)
 

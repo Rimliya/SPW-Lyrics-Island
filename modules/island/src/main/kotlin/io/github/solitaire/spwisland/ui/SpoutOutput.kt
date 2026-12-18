@@ -30,7 +30,7 @@ internal class SpoutPresentation(report: (Throwable) -> Unit = {}) : AutoCloseab
     private val panel = IslandPanel(object : PlaybackActions {
         override fun previous() {}; override fun toggle() {}; override fun next() {}
     }, report).apply {
-        isDoubleBuffered = false; expanded = false; expansion = 0.0; anchor = IslandAnchor.TOP_CENTER
+        isDoubleBuffered = false; expanded = false; controlIsland = null; anchor = IslandAnchor.TOP_CENTER
         controlsAnimating = false; hoverSettled = true
     }
     private var frame: BufferedImage? = null
@@ -55,7 +55,7 @@ internal class SpoutPresentation(report: (Throwable) -> Unit = {}) : AutoCloseab
         panel.updateSpectrum(levels, dt)
         // 0.11+: lyric layouts are measured for the visible lines and upcoming lines are warmed off the EDT.
         panel.prepareLyrics(lines)
-        val desired = panel.desiredSize(settings.maxWidth, false)
+        val desired = panel.desiredSize(settings.maxWidth)
         val factor = if (settings.performance.animateLayout) 1 - exp(-dt * 15) else 1.0
         width += (desired.width - width) * factor; height += (desired.height - height) * factor
         if (abs(width - desired.width) < .01) width = desired.width.toDouble()
@@ -124,7 +124,7 @@ internal class SkiaSpoutPainter : AutoCloseable {
                 canvas.translate(((outputWidth - frame.width * advance.scale) / 2).toFloat(),
                     ((outputHeight - frame.height * advance.scale) / 2).toFloat())
                 canvas.scale(advance.scale.toFloat(), advance.scale.toFloat())
-                painter.paint(canvas, frame, hover, advance.scale)
+                painter.paint(canvas, frame, hover)
             }
             destination.flush()
         }

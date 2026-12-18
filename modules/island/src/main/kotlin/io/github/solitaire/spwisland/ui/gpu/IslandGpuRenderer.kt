@@ -60,7 +60,7 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
             SkikoRuntime.load()
             val painter = IslandGpuScene().also { scene = it }
             val options = SkiaLayerProperties(
-                isVsyncEnabled = true,
+                isVsyncEnabled = !Platform.isWindows(),
                 isVsyncFramelimitFallbackEnabled = true,
                 frameBuffering = FrameBuffering.DOUBLE,
                 renderApi = requiredRenderApi,
@@ -70,6 +70,7 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
             val gpu = if (Platform.isWindows()) WindowsGpuTextureImport(created).also { textureImport = it } else null
             created.transparency = true
             created.isFocusable = false
+            var previousGeometry: IslandHoverGeometry.Frame? = null
             created.renderDelegate = SkikoRenderDelegate { canvas, _, _, _ ->
                 IslandLog.guard("IslandGpuRenderer", "SkikoRenderDelegate.callback_failed") {
                     try {
@@ -82,16 +83,16 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                                     canvas.scale(scale.scaleX.toFloat(), scale.scaleY.toFloat())
                                     val frame = surface.currentGpuFrame() ?: return@guard
                                     canvas.translate(frame.surfaceX.toFloat(), frame.surfaceY.toFloat())
-                                    painter.paint(canvas, frame, IslandHoverGeometry.frame(frame.width, frame.height,
-                                        frame.settings.shape, frame.settings.cornerRoundness, frame.settings.squircle,
-                                        frame.hoverPose), scale.scaleY,
+                                    val geometry = frame.hoverGeometry(previousGeometry)
+                                    previousGeometry = geometry
+                                    painter.paint(canvas, frame, geometry,
                                         backdrop?.sample(frame.surfaceX, frame.surfaceY,
                                             scale.scaleX.toFloat(), scale.scaleY.toFloat()), gpu?.context)
                                 }
                                 frames++
                             }
                         }
-                        if (gpu != null) gpu.locked(paint) else paint()
+                        if (gpu != null) surface.duringFrame { gpu.locked(paint) } else paint()
                     } catch (error: Throwable) {
                         IslandLog.failure("IslandGpuRenderer", "caught.error", error)
                         SwingUtilities.invokeLater {
@@ -139,8 +140,8 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                 val settings = surface.island.settings
                 val scale = owner.graphicsConfiguration.defaultTransform
                 input?.setInteractive(!inputSuppressed && surface.hoverPose.fullyShown)
-                nativeInput?.update(listOf(surface.island.bounds, settings.notch,
-                    settings.cornerRoundness, scale.scaleX, scale.scaleY),
+                nativeInput?.update(listOf(surface.island.bounds, surface.island.frame(surface.hoverPose).maskKey,
+                    scale.scaleX, scale.scaleY),
                     inputSuppressed || settings.clickThrough || settings.autoHideOnHover ||
                         !surface.hoverPose.fullyShown, surface::inputRegion)
                 if (!surface.hoverPose.fullyHidden && !inputSuppressed && Platform.isWindows() && settings.backgroundStyle == IslandBackgroundStyle.LIQUID_GLASS &&
@@ -156,8 +157,7 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                     }.also { backdrop = it }
                     // Capture the visible animated contour, not the much larger reserved backing canvas.
                     // 32 physical pixel tiles keep small layout changes from constantly resizing readback buffers.
-                    val bounds = IslandHoverGeometry.frame(surface.island.width, surface.island.height,
-                        settings.shape, settings.cornerRoundness, settings.squircle, surface.hoverPose).shape.bounds2D
+                    val bounds = surface.island.frame(surface.hoverPose).shape.bounds2D
                     val padding = IslandGlassShaders.CAPTURE_PADDING
                     val left = (kotlin.math.floor((surface.island.x + bounds.minX - padding) * scale.scaleX / 32) * 32).toInt()
                     val top = (kotlin.math.floor((surface.island.y + bounds.minY - padding) * scale.scaleY / 32) * 32).toInt()

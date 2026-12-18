@@ -34,6 +34,8 @@ source.close();
 ### 歌曲身份与元数据
 
 - provider ID 长度为 1–128，字符范围为英文字母、数字、点、下划线和连字符，首字符为字母或数字。每个 ID 在同一 SPW 进程中注册一个实例。
+- `recordingIds` 可提供最多 32 个公开录音 ID，每项为 `平台键=录音ID`，例如 `spotifyId=0123456789ABCDEFGHIJKL`。键与 AMLL 索引对应，英文开头，允许英文、数字、下划线、点和连字符，最多 64 字符，忽略大小写且不能重复。ID 最多 255 字符，区分大小写，不能为空白或含控制字符。只填录音 ID，避免传入账号、歌单或专辑 ID。
+- 没有 ID 时照常按元数据匹配。精确匹配可帮助识别不同语言的歌手名，曲名、版本、时长和歧义检查仍有效。补报或更改 ID 后会重新评估自动结果，手选歌词仍然优先。
 - `uri` 是每个歌曲条目稳定的绝对标识，最长 2048 字符。可使用 `urn:example:track:123`。它会参与歌词缓存身份，应去除账号凭据、查询参数和片段。带签名的播放 URL 保留在音源自己的播放器中。
 - `title`、`artist`、`album` 各最长 4096 字符，未知值使用空字符串。`coverUrl` 可为空，或提供无用户名和密码的 HTTP(S) 图片地址，最长 4096 字符。
 - 时长和进度使用毫秒，范围为 0–一年。时长 0 表示未知；已知时长时进度会被限制在时长内。音量范围为 0–100，有限播放倍率范围为 0.1–8。
@@ -68,6 +70,19 @@ void connectPlayer() {
 | `play`、`pause`、`previous`、`next` | 0 |
 | `seek` | 目标毫秒，限制在有效进度范围内 |
 | `volume` | 0–100 |
+| `mode` | 0 顺序播放、1 列表循环、2 单曲循环、3 随机播放 |
+| `queue` | 后续队列条目的正整数令牌 |
+
+### 可选能力
+
+使用 `publish(track, active, playing, positionMs, volumePercent, playbackSpeed, ids, mode)` 可同时报告录音 ID 映射与已生效的播放顺序。`mode` 依次为 `sequential`、`repeatAll`、`repeatOne`、`shuffle`，不支持时传空字符串。旧版六参数调用会清空这两项。词岛只在音源声明有效顺序时显示切换按钮，状态以音源回报为准。
+
+构造器的第三个参数 `ExternalPlayback.Extras` 可分别开启队列和频谱。回调在音源锁内执行，请直接返回内存快照或启动异步刷新。读取时会核对会话、选曲序号和 URI，身份失效、数据异常或能力未开启时返回 `null`。
+
+- `queue` 按实际播放顺序返回后续条目，最多 500 行。每行依次为十进制正 `long` 令牌、曲名和歌手。令牌不得重复，队列改变时旧令牌应失效。曲名和歌手各限 4096 字符。空数组表示播放队列已到末尾。
+- `spectrum` 第一个元素是 8000–384000 Hz 的 `Integer` 采样率，其后是线性 FFT 幅值 `float[]`，可附加一组短窗口幅值。每组 16–32768 项，数值有限且非负。建议按需计算，暂停或无读者时释放资源。
+
+合并版提供队列和频谱的发布接口，当前词岛没有队列操作界面，仍沿用本地频谱采集和宿主 BASS 打轴。
 
 ## 来源歌词与匹配结果
 
@@ -117,6 +132,9 @@ void connectPlayer() {
 | `sampledAtNanos` | `Long` | 同 JVM `System.nanoTime()` 的进度采样时刻 |
 | `volumePercent` | `Integer` | 音量 0–100 |
 | `playbackSpeed` | `Double` | 播放倍率；旧来源缺失时按 1 处理 |
+| `recordingIds` | `String[]` | 可选的公开录音 ID，默认空数组 |
+| `playbackMode` | `String` | 可选的播放顺序，空值或未知值隐藏对应按钮 |
+| `queueAvailable`、`spectrumAvailable` | `Boolean` | 后续队列与频谱是否可读，默认关闭 |
 | `activatedAtNanos` | `Long` | 最近一次 inactive → active 的单调时刻 |
 | `updatedAtNanos` | `Long` | 最近发布或心跳时刻，超过 15 秒失效 |
 
@@ -131,8 +149,10 @@ boolean control(String sessionId, long trackRevision, String uri, String command
 boolean submitLyrics(String sessionId, long trackRevision, String uri,
     String format, String content, String spl, long offsetMs);
 boolean clearLyrics(String sessionId, long trackRevision, String uri);
+String[][] queue(String sessionId, long trackRevision, String uri);
+Object[] spectrum(String sessionId, long trackRevision, String uri);
 ```
 
-每个操作在来源锁内核对活跃租约与完整曲目身份，过期或不匹配时返回 `false`。`submitLyrics` 设置歌词替换，`clearLyrics` 清除替换并恢复来源原始歌词。消费者通过操作签名兼容旧来源已有的播放控制及身份跳转方法。
+每个操作在来源锁内核对活跃租约与完整曲目身份，过期或不匹配时控制与写入返回 `false`，可选读取返回 `null`。`submitLyrics` 设置歌词替换，`clearLyrics` 清除替换并恢复来源原始歌词。消费者通过操作签名兼容旧来源已有的播放控制及身份跳转方法。
 
 来源卸载时关闭 publisher。注销前 helper 核对会话身份，仅释放自己注册的端点。主动切换到其他来源时，原来源应及时发布 `active=false`，并停止自己的音频。

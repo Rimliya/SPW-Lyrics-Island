@@ -4,7 +4,9 @@ package io.github.solitaire.spwisland.ui
 import io.github.solitaire.spwisland.ui.gpu.IslandGpuFrame
 import java.awt.*
 import java.awt.geom.AffineTransform
-import java.awt.geom.Area
+import java.awt.geom.Path2D
+import io.github.solitaire.spwisland.core.performance
+import io.github.solitaire.spwisland.platform.WindowsFramePower
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JPanel
 
@@ -15,6 +17,15 @@ class IslandSurface(val island: IslandPanel) : JPanel(null) {
     internal val renderCapacity = Dimension()
     internal var gpuRedraw: (() -> Unit)? = null
     private val latestGpuFrame = AtomicReference<IslandGpuFrame?>()
+
+    private val framePower = WindowsFramePower()
+    internal var frameBudgetNs = 16_666_666L
+    internal val preciseFrameTiming: Boolean
+        get() = island.settings.performance.preciseFrameTiming && !hoverPose.fullyHidden &&
+            frameBudgetNs < IslandFrameClock.PAUSED_INTERVAL_NS
+
+    internal fun <T> duringFrame(work: () -> T): T =
+        if (preciseFrameTiming && com.sun.jna.Platform.isWindows()) framePower.duringFrame(island.settings.performance, work) else work()
 
     init { isOpaque = false; isDoubleBuffered = false; island.isDoubleBuffered = false; add(island) }
 
@@ -35,8 +46,7 @@ class IslandSurface(val island: IslandPanel) : JPanel(null) {
         val g = graphics.create() as Graphics2D
         try {
             g.translate(island.x.toDouble(), island.y.toDouble())
-            island.paintPresentation(g, IslandHoverGeometry.frame(island.width, island.height,
-                island.settings.shape, island.settings.cornerRoundness, island.settings.squircle, hoverPose))
+            duringFrame { island.paintPresentation(g, island.frame(hoverPose)) }
             presentedFrames++
         } finally { g.dispose() }
     }
@@ -51,10 +61,15 @@ class IslandSurface(val island: IslandPanel) : JPanel(null) {
     }
 
     fun inputRegion(): Shape {
-        val shape = IslandGeometry.silhouette(island.width, island.height, island.settings.shape,
-            island.settings.cornerRoundness, island.settings.squircle)
-        // The region includes the antialiased outer edge instead of clipping it to a hard pixel boundary.
-        val padded = Area(shape).apply { add(Area(BasicStroke(2f).createStrokedShape(shape))) }
-        return AffineTransform.getTranslateInstance(island.x.toDouble(), island.y.toDouble()).createTransformedShape(padded)
+        val shape = island.frame(hoverPose).shape
+        val edge = BasicStroke(2f).createStrokedShape(shape)
+        val offset = AffineTransform.getTranslateInstance(island.x.toDouble(), island.y.toDouble())
+        // Each disjoint island winds once, in either direction. An even edge winding cannot
+        // cancel its interior. Let the native hit mask rasterize the union in one pass,
+        // avoiding an Area intersection of hundreds of almost coincident curves per frame.
+        return Path2D.Double(Path2D.WIND_NON_ZERO).apply {
+            append(shape.getPathIterator(offset), false)
+            repeat(2) { append(edge.getPathIterator(offset), false) }
+        }
     }
 }
