@@ -77,7 +77,7 @@ try {
         "licenses/kotlinx-serialization-NOTICE.txt",
         "licenses/skia/ICU-LICENSE.txt",
         "classes/fonts/PingFang.ttc",
-        "classes/native/spw-spectrum.exe",
+        "classes/native/spw-island-engine.dll",
         "classes/native/spw-island-tray.exe",
         "classes/native/spw-spout.dll",
         "classes/native/spw-island-glass.dll",
@@ -105,6 +105,7 @@ try {
     if ($libraries.Count -eq 0) { throw "No runtime libraries were packaged" }
 
     $forbiddenEntries = @(
+        "classes/native/spw-spectrum.exe",
         "classes/native/windows-x64/assets.properties",
         "classes/native/windows-x64/ffmpeg.exe",
         "classes/native/windows-x64/ffprobe.exe",

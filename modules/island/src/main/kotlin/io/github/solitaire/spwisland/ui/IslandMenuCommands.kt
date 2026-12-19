@@ -19,6 +19,7 @@ internal class IslandMenuCommands(
             }
             add(toggle(LOW_PERFORMANCE, "低性能模式", value.lowPerformance))
             if (Platform.isWindows()) add(toggle(SPOUT, "Spout2 输出", value.spout.enabled))
+            add(toggle(PLAYBACK_QUEUE, "控制播放队列", value.controlPlaybackQueue))
             if (actions?.canDisableCurrentLyrics() == true) {
                 add(separator())
                 add(action(DISABLE_CURRENT_LYRICS, "禁用当前获取的逐字歌词"))
@@ -35,6 +36,7 @@ internal class IslandMenuCommands(
         val value = store.read()
         when (command) {
             LOW_PERFORMANCE -> store.set("reduced_motion", !value.lowPerformance)
+            PLAYBACK_QUEUE -> store.set("control_playback_queue", !value.controlPlaybackQueue)
             SPOUT -> store.set("spout_enabled", !value.spout.enabled)
             CLICK_THROUGH -> {
                 val enable = !value.clickThrough && !value.autoHideOnHover
@@ -58,6 +60,7 @@ internal class IslandMenuCommands(
     private companion object {
         const val LOW_PERFORMANCE = 101
         const val SPOUT = 108
+        const val PLAYBACK_QUEUE = 111
         const val CLICK_THROUGH = 105
         const val AUTO_HIDE = 106
         const val ENABLED = 107

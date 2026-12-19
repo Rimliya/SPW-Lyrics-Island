@@ -44,7 +44,23 @@ enum class PerformanceProfile(
         diagnosticStallTimeoutNs = 15_000_000_000L);
 
     val preciseFrameTiming get() = this == STANDARD
+    val animateArtworkFlow get() = this == STANDARD
+    val renderDesktopBackdrop get() = this == STANDARD
+    val playbackQueueIntervalMs get() = if (this == STANDARD) 1_000L else 5_000L
+    // Retain the combined overlay ceiling for glass, blur and ordinary backgrounds.
+    val maxBackdropFrameRate get() = maxFrameRate
 }
 
 val IslandSettings.performance: PerformanceProfile
     get() = if (lowPerformance) PerformanceProfile.LOW else PerformanceProfile.STANDARD
+
+/** Only materials that actually sample the desktop should request a native surface. */
+internal val IslandSettings.desktopBackdrop: IslandBackgroundStyle?
+    get() = when (backgroundStyle) {
+        IslandBackgroundStyle.GAUSSIAN_BLUR, IslandBackgroundStyle.LIQUID_GLASS ->
+            backgroundStyle.takeIf { performance.renderDesktopBackdrop }
+        else -> null
+    }
+
+internal val IslandSettings.animateArtworkFlow: Boolean
+    get() = backgroundStyle == IslandBackgroundStyle.ARTWORK_FLOW && performance.animateArtworkFlow

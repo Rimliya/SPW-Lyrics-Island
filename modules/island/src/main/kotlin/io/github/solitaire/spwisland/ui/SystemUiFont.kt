@@ -4,6 +4,9 @@ package io.github.solitaire.spwisland.ui
 import io.github.solitaire.spwisland.core.DEFAULT_LYRIC_FONT_FAMILY
 import io.github.solitaire.spwisland.core.LyricFontWeight
 import com.sun.jna.Platform
+import io.github.solitaire.spwisland.platform.WindowsEngine
+import io.github.solitaire.spwisland.platform.WindowsFont
+import java.io.File
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import java.awt.Font
@@ -28,12 +31,33 @@ internal object SystemUiFont {
     private val glyphFaces = object : LinkedHashMap<GlyphKey, Font?>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GlyphKey, Font?>) = size > 512
     }
+    private val loaded = object : LinkedHashMap<WindowsFont, Font?>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WindowsFont, Font?>) = size > 64
+    }
+
+    private fun WindowsFont.load(): Font? {
+        synchronized(loaded) { if (loaded.containsKey(this)) return loaded[this] }
+        // Reuse the system face when visible to AWT. A failed name lookup silently returns Dialog.
+        val system = Font(name, Font.PLAIN, 1)
+        val face = when {
+            system.getFontName(Locale.ROOT).equals(name, ignoreCase = true) -> system
+            file.isEmpty() -> null
+            else -> runCatching { Font.createFonts(File(file)).getOrNull(index) }.getOrNull()
+        }
+        synchronized(loaded) { loaded[this] = face }
+        return face
+    }
+
     fun derive(style: Int, size: Float): Font = bundledPingFangFace.deriveFont(style, size)
 
     fun lyric(family: String, weight: LyricFontWeight, size: Float): Font {
         if (family == DEFAULT_LYRIC_FONT_FAMILY) return bundledPingFang(weight, size)
         val requested = normalizeName(family)
         if (requested.isEmpty()) return lyricFallback(weight, size)
+        if (Platform.isWindows()) {
+            WindowsEngine.matchFont(family.trim(), weight.value, byGlyph = false, italic = false)
+                ?.load()?.let { return it.deriveFont(size) }
+        }
         val direct = facesFor(requested)
         if (direct.isNotEmpty()) return selectFace(direct, weight, size)
         exactFace(requested)?.let { return it.deriveFont(size) }
@@ -209,6 +233,13 @@ internal object SystemUiFont {
         synchronized(glyphFaces) {
             // Cache unsupported clusters too, so a missing font never causes a scan on every line.
             if (glyphFaces.containsKey(key)) return glyphFaces[key]?.deriveFont(style, reference.size2D)
+        }
+        if (Platform.isWindows()) {
+            WindowsEngine.matchFont(text, if (reference.isBold) 700 else 400,
+                byGlyph = true, italic = reference.isItalic)?.load()?.takeIf { it.canDisplayUpTo(text) < 0 }?.let {
+                synchronized(glyphFaces) { glyphFaces[key] = it }
+                return it.deriveFont(style, reference.size2D)
+            }
         }
         val candidates = glyphCandidates.computeIfAbsent(style) {
             val weight = if (style and Font.BOLD != 0) 700 else 400

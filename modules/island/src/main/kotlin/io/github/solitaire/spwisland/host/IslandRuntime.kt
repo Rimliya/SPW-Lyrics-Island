@@ -10,7 +10,6 @@ import io.github.solitaire.spwisland.ui.*
 import io.github.solitaire.spwisland.platform.ProcessSpectrum
 import io.github.solitaire.spwisland.platform.LinuxProcessSpectrum
 import io.github.solitaire.spwisland.platform.SpectrumSource
-import io.github.solitaire.spwisland.ui.ComposeFontPickerWindow
 import com.sun.jna.Platform
 import io.github.solitaire.spwisland.remote.LinuxIslandProcess
 import javax.swing.SwingUtilities
@@ -28,6 +27,7 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
                      item: com.xuncorp.spw.workshop.api.PlaybackExtensionPoint.MediaItem? = null) {
         IslandLog.event("playback", "track.changed")
         metadata.load(track, item)
+        playbackQueue.trackChanged()
     }
     fun stateChanged(value: io.github.solitaire.spwisland.core.PlaybackStatus) {
         timeline.stateChanged(value)
@@ -58,14 +58,19 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         else ProcessSpectrum(::notifySpectrumFallback)
     @Volatile private var closed = false
     private val settings = HostSettings(WorkshopApi.manager.createConfigManager()) {
-        updateSpectrumMode()
-        if (!closed) ui?.reload()
+        settingsChanged()
     }
-    private val fontPicker = if (Platform.isWindows()) ComposeFontPickerWindow({ selection ->
-        safely {
-            settings.setFont(selection.family, selection.weight)
-        }
+    private val playbackQueue = HostPlaybackQueue({ settings.read() }, external.client, { external.current },
+        timeline::playbackModeChanged, ::report)
+    private val fontPicker = if (Platform.isWindows()) WindowsFontPicker({ family, weight ->
+        safely { settings.setFont(family, weight) }
     }, ::report) else null
+    private fun settingsChanged() {
+        if (closed) return
+        updateSpectrumMode()
+        playbackQueue.refresh()
+        ui?.reload()
+    }
     private val shortcut = IslandShortcut { safely { settings.set("enabled", !settings.read().enabled) } }
     private val volume = HostVolumeControl(::report)
     fun start() {
@@ -73,6 +78,7 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         shortcut.start()
         metadata.start()
         external.start()
+        playbackQueue.refresh()
         if (Platform.isLinux()) {
             linuxWindow = LinuxIslandProcess(external, settings, playbackActions(), ::report, spectrum)
         } else ui?.start()
@@ -111,11 +117,14 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
             }
         }
         override fun cyclePlaybackMode() = safely("playback.mode") {
-            val track = external.current ?: return@safely
+            val track = external.current ?: return@safely playbackQueue.cycle()
             val mode = track.playbackMode ?: return@safely
             val value = externalModes.values.indexOf(mode.next()).toLong()
             check(external.client.control(track, "mode", value)) { "外部音源未接受播放模式切换。" }
         }
+        override fun showQueue(visible: Boolean) = playbackQueue.show(visible)
+        override fun queueSnapshot() = playbackQueue.snapshot
+        override fun playQueueEntry(id: String) = playbackQueue.play(id)
         override fun adjustVolume(delta: Double, completed: (Double?) -> Unit) {
             if (external.current == null) volume.adjust(delta, completed)
             else completed(external.changeVolume(delta, absolute = false))
@@ -173,7 +182,7 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         try { ui?.close() } catch (error: Throwable) { IslandLog.failure("IslandRuntime", "close.ui.failed", error) }
         val remote = linuxWindow
         linuxWindow = null
-        listOfNotNull(external, shortcut, volume, remote, fontPicker, metadata, settings, spectrum).forEach { resource ->
+        listOfNotNull(playbackQueue, external, shortcut, volume, remote, fontPicker, metadata, settings, spectrum).forEach { resource ->
             try { resource.close() } catch (error: Throwable) {
                 IslandLog.failure("IslandRuntime", "caught.error", error); report(error) }
         }

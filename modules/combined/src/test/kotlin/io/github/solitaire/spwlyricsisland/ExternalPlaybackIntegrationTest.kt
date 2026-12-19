@@ -4,7 +4,13 @@ import dev.gaboron.spw.api.ExternalPlayback
 import io.github.solitaire.spwlyrics.integration.ExternalPlaybackClient as LyricsClient
 import io.github.solitaire.spwisland.host.ExternalPlaybackClient as IslandClient
 import io.github.solitaire.spwlyrics.domain.TrackQuery
+import io.github.solitaire.spwisland.core.IslandSettings
+import io.github.solitaire.spwisland.host.HostPlaybackQueue
+import io.github.solitaire.spwisland.host.parseExternalQueue
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.*
 
 class ExternalPlaybackIntegrationTest {
@@ -26,6 +32,10 @@ class ExternalPlaybackIntegrationTest {
             source.publish(track("A"), true, true, 0, 70, 1.0, emptyMap(), "repeatOne")
             val first = assertNotNull(island.snapshot())
             assertEquals("REPEAT_ONE", first.playbackMode?.name)
+            assertTrue(first.queueAvailable)
+            val islandEntry = assertNotNull(island.queue(first)).entries.single()
+            assertEquals("external:42", islandEntry.id)
+            assertEquals("Next", islandEntry.title)
             assertFalse(island.control(first, "mode", 4))
             assertTrue(island.control(first, "mode", 3))
             assertFalse(island.control(first, "queue", 0))
@@ -39,6 +49,7 @@ class ExternalPlaybackIntegrationTest {
             bins[0] = Float.NaN
             queue[0][0] = "9999999999999999999"
             assertEquals("42", (savedQueue.single() as Array<*>)[0])
+            assertNull(island.queue(first))
             assertEquals(.25f, (savedSpectrum[1] as FloatArray)[0])
             assertNull(read("queue"))
             assertNull(read("spectrum"))
@@ -53,7 +64,87 @@ class ExternalPlaybackIntegrationTest {
             val latest = assertNotNull(island.snapshot())
             assertNull(latest.playbackMode)
             assertFalse(island.control(latest, "mode", 1))
+            assertNull(island.queue(first))
             assertFalse(island.control(first, "queue", 42))
+        }
+    }
+
+    @Test fun directProviderQueueRejectsMalformedRowsAndDuplicateOrUnboundedIds() {
+        val valid = arrayOf("1", "Title", "Artist")
+        val max = Array(500) { arrayOf((it + 1).toString(), "t", "a") }
+        assertEquals(500, assertNotNull(parseExternalQueue(max)).entries.size)
+        assertNull(parseExternalQueue(max + arrayOf(arrayOf("501", "t", "a"))))
+        assertNull(parseExternalQueue(arrayOf(valid, arrayOf("01", "duplicate", ""))))
+        for (value in listOf("", "0", "-1", "+2", " 2", "９", "9223372036854775808"))
+            assertNull(parseExternalQueue(arrayOf(arrayOf(value, "t", "a"))))
+        assertNull(parseExternalQueue(arrayOf(arrayOf("1", "only two"))))
+        assertNull(parseExternalQueue(arrayOf(arrayOf("1", "t", null))))
+        assertNull(parseExternalQueue(arrayOf(arrayOf<Any>(1, "t", "a"))))
+        assertNull(parseExternalQueue(arrayOf(arrayOf("1", "x".repeat(4097), "a"))))
+        assertNull(parseExternalQueue(arrayOf<Any?>(null)))
+        assertTrue(assertNotNull(parseExternalQueue(emptyArray<Any>())).entries.isEmpty())
+    }
+
+    @Test fun queueSelectionFollowsDisplayedSessionAndRejectsReusedTokens() {
+        val rows = AtomicReference(arrayOf(arrayOf("7", "First", "Artist")))
+        val commands = LinkedBlockingQueue<String>()
+        val errors = LinkedBlockingQueue<Throwable>()
+        val options = AtomicReference(IslandSettings())
+        val extras = object : ExternalPlayback.Extras {
+            override fun queueAvailable() = true
+            override fun queue(current: ExternalPlayback.Identity) = rows.get()
+        }
+        ExternalPlayback("test.queue." + UUID.randomUUID(), { _, command, token ->
+            commands.add("$command/$token")
+        }, extras).use { source ->
+            source.publish(track("A"), true, true, 0, 80, 1.0)
+            val client = IslandClient()
+            val displayed = AtomicReference(assertNotNull(client.snapshot()))
+            val sampled = LinkedBlockingQueue<Unit>()
+            HostPlaybackQueue(options::get, client, displayed::get, { sampled.add(Unit) }, { errors.add(it) }).use { queue ->
+                fun awaitState(test: () -> Boolean) {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                    while (!test() && System.nanoTime() < deadline) Thread.sleep(5)
+                    assertTrue(test(), "Queue state did not settle, errors = $errors")
+                }
+                fun entry() = queue.snapshot?.entries?.singleOrNull()
+                queue.show(true)
+                assertNotNull(sampled.poll(3, TimeUnit.SECONDS))
+                assertNull(queue.snapshot) // Disabled by default.
+                options.set(IslandSettings(controlPlaybackQueue = true))
+                queue.refresh()
+                awaitState { entry()?.title == "First" }
+                val first = assertNotNull(entry()).id
+                rows.set(arrayOf(arrayOf("7", "Replaced", "Artist")))
+                queue.play(first)
+                awaitState { entry()?.title == "Replaced" }
+                val replacement = assertNotNull(entry()).id
+                assertNotEquals(first, replacement)
+                queue.play(first)
+                source.publish(track("B"), true, true, 0, 80, 1.0)
+                queue.play(replacement)
+                queue.refresh()
+                awaitState { queue.snapshot == null } // The display still refers to A.
+                displayed.set(assertNotNull(client.snapshot()))
+                queue.refresh()
+                awaitState { entry() != null }
+                val next = assertNotNull(entry()).id
+                assertNotEquals(replacement, next)
+                queue.play(replacement)
+                queue.play(next)
+                assertEquals("queue/7", commands.poll(3, TimeUnit.SECONDS))
+                queue.show(false)
+                queue.play(next)
+                awaitState { queue.snapshot == null }
+                queue.show(true)
+                awaitState { entry() != null }
+                options.set(IslandSettings())
+                queue.play(assertNotNull(entry()).id)
+                queue.refresh()
+                awaitState { queue.snapshot == null }
+                assertTrue(commands.isEmpty(), "An obsolete selection was accepted")
+                assertTrue(errors.isEmpty(), errors.toString())
+            }
         }
     }
 

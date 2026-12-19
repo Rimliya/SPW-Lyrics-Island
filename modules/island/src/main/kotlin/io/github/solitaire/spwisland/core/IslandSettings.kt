@@ -7,7 +7,13 @@ const val DEFAULT_LYRIC_FONT_FAMILY = "@island-default"
 enum class BackgroundProgressMode { OFF, FILL, TOP_LINE }
 
 enum class IslandBackgroundStyle(val storageName: String) {
-    CLASSIC("classic"), LIQUID_GLASS("liquid_glass");
+    CLASSIC("classic"),
+    CLASSIC_LIGHT("classic_light"),
+    ARTWORK_FLOW("artwork_flow"),
+    GAUSSIAN_BLUR("gaussian_blur"),
+    LIQUID_GLASS("liquid_glass");
+
+    val isClassic get() = this == CLASSIC || this == CLASSIC_LIGHT
 
     companion object {
         fun fromStorage(value: String): IslandBackgroundStyle =
@@ -27,6 +33,7 @@ data class IslandSettings(
     val clickThrough: Boolean = false,
     val autoHideOnHover: Boolean = false,
     val scrollVolume: Boolean = false,
+    val controlPlaybackQueue: Boolean = false,
     val lowPerformance: Boolean = false,
     val shape: IslandShape = IslandShape.ROUNDED_RECTANGLE,
     val squircle: Boolean = true,

@@ -11,6 +11,9 @@ import io.github.solitaire.spwisland.ui.gpu.IslandGpuFrame
 interface PlaybackActions {
     fun previous(); fun toggle(); fun next(); fun seek(positionMs: Long) {}
     fun cyclePlaybackMode() {}
+    fun showQueue(visible: Boolean) {}
+    fun queueSnapshot(): PlaybackQueue? = null
+    fun playQueueEntry(id: String) {}
     fun adjustVolume(delta: Double, completed: (Double?) -> Unit) { completed(null) }
     fun setVolume(value: Double, completed: (Double?) -> Unit) { completed(null) }
 }
@@ -88,15 +91,29 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
     private val play = control("播放或暂停", PlaybackIcon.PLAY) { actions.toggle() }
     private val next = control("下一首", PlaybackIcon.NEXT) { actions.next() }
     private val mode = control("播放模式", PlaybackIcon.SEQUENTIAL) { actions.cyclePlaybackMode() }
+    internal val queue = QueuePanel(actions).also { add(it) }
+    internal val draggingControl get() = progress.dragging || queue.dragging
+    private val queueButton = control("播放队列", PlaybackIcon.QUEUE) { queue.toggle() }
     private val basicControls = listOf(previous, play, next)
     private val modeControls = basicControls + mode
-    private val playbackControls get() = if (snapshot.playbackMode == null) basicControls else modeControls
+    private val queueControls = basicControls + queueButton
+    private val allControls = listOf(mode, previous, play, next, queueButton)
+    private val playbackControls get() = when {
+        settings.controlPlaybackQueue && snapshot.playbackMode != null -> allControls
+        settings.controlPlaybackQueue -> queueControls
+        snapshot.playbackMode != null -> modeControls
+        else -> basicControls
+    }
 
     init {
         isOpaque = false; getAccessibleContext().accessibleName = ApplicationIdentity.NAME
         addMouseWheelListener { event ->
             val point = SwingUtilities.convertPoint(event.component, event.point, this)
-            if (volumeInteractive() && !progress.dragging && contains(point) &&
+            val list = controlIsland?.queue
+            if (list != null && point.x >= list.left && list.bounds.contains(point)) {
+                queue.scroll(event.preciseWheelRotation)
+                event.consume()
+            } else if (volumeInteractive() && !draggingControl && contains(point) &&
                 volumeFeedback.scroll(event.preciseWheelRotation)) event.consume()
         }
     }
@@ -110,7 +127,8 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
         toolTipText = label; accessibleContext.accessibleName = label
         isFocusable = false; isContentAreaFilled = false; isBorderPainted = false
         margin = Insets(0, 0, 0, 0)
-        foreground = Color(223, 228, 237); font = SystemUiFont.derive(Font.PLAIN, 16f)
+        foreground = settings.islandTheme.button
+        font = SystemUiFont.derive(Font.PLAIN, 16f)
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addActionListener { if (controlsInteractive) clicked() }
         this@IslandPanel.add(this)
@@ -139,23 +157,37 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
 
     internal fun releaseBuffers() { alphaMask.release(); expandedContent.release() }
 
-    internal fun cancelInteractions() { progress.cancelGesture(); volumeFeedback.reset() }
+    internal fun cancelInteractions() {
+        progress.cancelGesture()
+        volumeFeedback.reset()
+        queue.dismiss()
+    }
+
+    internal fun updateQueue(dt: Double, instant: Boolean): Double =
+        queue.update(expanded && settings.controlPlaybackQueue, dt, instant || !settings.controlPlaybackQueue)
+
+    internal val queueAnimating get() = queue.animating
 
     internal fun gpuFrame(hoverPose: IslandHoverMotion.Pose = IslandHoverMotion.Pose.SHOWN,
-        surfaceX: Int = x, surfaceY: Int = y): IslandGpuFrame {
+        surfaceX: Int = x, surfaceY: Int = y, nativeBlur: Boolean = false): IslandGpuFrame {
         val animation = if (settings.performance.animateLayout) transition else 1.0
         val controls = if ((controlIsland?.opacity ?: 0f) > 0f) playbackControls.map {
             IslandGpuFrame.Control(Rectangle(it.bounds), it.icon as PlaybackIcon, it.foreground.rgb,
                 it.model.isPressed && it.model.isArmed)
         } else emptyList()
         val info = if (controls.isNotEmpty()) trackInfo() else null
-        return IslandGpuFrame(width, height, lyricGeometry, controlIsland?.let { it.copy(main = Rectangle(it.main), bounds = Rectangle(it.bounds)) },
+        val frozen = controlIsland?.let { island ->
+            island.copy(main = Rectangle(island.main), bounds = Rectangle(island.bounds),
+                queue = island.queue?.let { it.copy(bounds = Rectangle(it.bounds), controls = Rectangle(it.controls)) })
+        }
+        return IslandGpuFrame(width, height, lyricGeometry, frozen,
             settings, snapshot,
             outgoing, lyricsLayout(), outgoing?.takeIf { animation < 1.0 }?.let { lyricLayouts.forSnapshot(it, settings) },
             longTones, bands.copyOf(), animation, backgroundProgress.mode, backgroundProgress.opacity,
             info, if (info != null) infoLabel else null, controls,
             if (controls.isNotEmpty()) progress.presentation() else null,
-            if (controls.isNotEmpty()) Rectangle(progress.bounds) else null, hoverPose, surfaceX, surfaceY)
+            if (controls.isNotEmpty()) Rectangle(progress.bounds) else null, hoverPose, surfaceX, surfaceY,
+            queue.content(controlIsland?.queue, settings.islandTheme), nativeBlur)
     }
 
     private fun trackInfo(): ShapedText {
@@ -186,26 +218,43 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
         progress.isVisible = visible
         basicControls.forEach { it.isVisible = visible }
         mode.isVisible = visible && snapshot.playbackMode != null
+        queueButton.isVisible = visible && settings.controlPlaybackQueue
+        queue.layoutQueue(island?.queue)
         progress.presentationInteractive = controlsInteractive
         progress.update(snapshot)
         if (island == null || !visible) return
         val area = island.bounds
         progress.setBounds(island.progressX, island.progressTop, island.progressWidth, 28)
-        progress.foreground = IslandPalette.from(settings, snapshot.metadata.coverRgb, snapshot.metadata.cover).lyric
-        val buttonWidth = minOf(44, (area.width - 32) / playbackControls.size).coerceAtLeast(1)
-        val buttonGap = 8
+        val palette = IslandPalette.from(settings, snapshot.metadata.coverRgb, snapshot.metadata.cover)
+        val theme = palette.theme
+        progress.foreground = palette.lyric
+        progress.background = theme.track
+        val buttonWidth = minOf(44, (area.width - 12) / playbackControls.size).coerceAtLeast(1)
+        val buttonGap = ((area.width - 12 - buttonWidth * playbackControls.size) /
+            (playbackControls.size - 1)).coerceIn(0, 8)
         val controlsWidth = playbackControls.size * buttonWidth + (playbackControls.size - 1) * buttonGap
         val controlsLeft = area.x + (area.width - controlsWidth) / 2
         playbackControls.forEachIndexed { index, button ->
+            button.foreground = when {
+                button === queueButton && queue.open -> theme.activeButton
+                button === mode && snapshot.playbackMode == null -> theme.disabledButton
+                else -> theme.button
+            }
             button.setBounds(controlsLeft + index * (buttonWidth + buttonGap),
                 island.buttonTop, buttonWidth, ControlIsland.BUTTON_HEIGHT)
         }
         play.icon = if (snapshot.playing) PlaybackIcon.PAUSE else PlaybackIcon.PLAY
+        if (queueButton.isVisible) {
+            val label = if (queue.open) "收起播放队列" else "播放队列"
+            if (queueButton.toolTipText != label) {
+                queueButton.toolTipText = label
+                queueButton.accessibleContext.accessibleName = label
+            }
+        }
         val tooltip = if (snapshot.playing) "暂停" else "播放"
         if (play.toolTipText != tooltip) play.toolTipText = tooltip
         mode.icon = PlaybackIcon.forMode(snapshot.playbackMode)
         mode.isEnabled = snapshot.playbackMode != null
-        mode.foreground = if (mode.isEnabled) Color(223, 228, 237) else Color(110, 118, 132)
         val modeTip = snapshot.playbackMode?.let { "${it.label}；点击切换为${it.next().label}" }
             ?: "当前来源不支持切换播放模式"
         if (mode.toolTipText != modeTip) {
@@ -224,7 +273,7 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
                 backgroundProgress.mode, backgroundProgress.opacity)
             g.translate(-main.x, -main.y)
         }
-        g.color = Color(255, 255, 255, 19)
+        g.color = palette.theme.border
         g.draw(frame.shape)
     }
 
@@ -261,10 +310,11 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
         expandedContent.paint(graphics, controls) { layer ->
             val shaped = trackInfo()
             LyricPainter.draw(layer, infoLabel, emptyList(), 0, controls.infoX, controls.infoBaseline,
-                controls.infoWidth, infoFont, false, Color(165, 174, 192), fallbackFont = infoFont, shapedText = shaped)
+                controls.infoWidth, infoFont, false, settings.islandTheme.info.text, fallbackFont = infoFont, shapedText = shaped)
             super.paintChildren(layer)
         }
+        controls.queue?.let { queue.content(it, settings.islandTheme)?.paint(graphics, it) }
     }
 
-    override fun close() { volumeFeedback.reset(); lyricsPreparation.close(); longTones.clear(); releaseBuffers() }
+    override fun close() { cancelInteractions(); lyricsPreparation.close(); longTones.clear(); releaseBuffers() }
 }

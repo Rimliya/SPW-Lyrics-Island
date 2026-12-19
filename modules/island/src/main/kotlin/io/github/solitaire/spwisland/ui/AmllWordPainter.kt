@@ -16,9 +16,10 @@ object AmllWordPainter {
              contrastOutline: Boolean = false,
              geometry: List<WordGeometry.Cell>? = WordGeometry.ready(shaped, text, words),
              longTones: BooleanArray? = null, allowLongTone: Boolean = true,
-             outlineStyle: LyricOutlineStyle = LyricOutlineStyle.HARD) {
+             outlineStyle: LyricOutlineStyle = LyricOutlineStyle.HARD,
+             theme: IslandTheme = IslandTheme.DARK) {
         if (geometry == null) {
-            drawTimed(g, shaped, words, time, origin, baseline, fontSize, color, contrastOutline, outlineStyle)
+            drawTimed(g, shaped, words, time, origin, baseline, fontSize, color, contrastOutline, outlineStyle, theme)
             return
         }
         for ((wordIndex, word) in words.withIndex()) {
@@ -27,7 +28,7 @@ object AmllWordPainter {
             val wordBounds = cell.bounds
             val clusters = cell.clusters
             val progress = word.progress(time)
-            val paint = highlight(shaped, wordBounds, progress, fontSize, color)
+            val paint = highlight(shaped, wordBounds, progress, fontSize, color, theme)
             for ((index, cluster) in clusters.withIndex()) {
                 val bounds = cluster.bounds
                 val area = cluster.shape
@@ -39,7 +40,7 @@ object AmllWordPainter {
                     copy.translate(pose.xEm * fontSize + bounds.centerX, pose.yEm * fontSize + bounds.centerY)
                     copy.scale(pose.scale, pose.scale); copy.translate(-bounds.centerX, -bounds.centerY)
                     LyricGlow.draw(copy, area, fontSize, color, pose.glow)
-                    if (contrastOutline) LyricContrastOutline.draw(copy, area, fontSize, style = outlineStyle)
+                    if (contrastOutline) LyricContrastOutline.draw(copy, area, fontSize, style = outlineStyle, theme = theme)
                     copy.paint = paint
                     copy.fill(area)
                 } finally { copy.dispose() }
@@ -51,10 +52,11 @@ object AmllWordPainter {
     internal fun drawTimed(g: Graphics2D, shaped: ShapedText, words: List<Word>, time: Long,
                            origin: Float, baseline: Float, fontSize: Float, color: Color = Color.WHITE,
                            contrastOutline: Boolean = false,
-                           outlineStyle: LyricOutlineStyle = LyricOutlineStyle.HARD) {
+                           outlineStyle: LyricOutlineStyle = LyricOutlineStyle.HARD,
+                           theme: IslandTheme = IslandTheme.DARK) {
         if (contrastOutline)
             LyricContrastOutline.draw(g, shaped.outline, fontSize, origin.toDouble(), baseline.toDouble(),
-                outlineStyle)
+                outlineStyle, theme)
         var start = 0
         for (word in words) {
             val end = start + word.text.length
@@ -63,7 +65,7 @@ object AmllWordPainter {
             try {
                 copy.translate(origin.toDouble(), baseline.toDouble())
                 copy.clip(region)
-                copy.paint = highlight(shaped, region.bounds2D, word.progress(time), fontSize, color)
+                copy.paint = highlight(shaped, region.bounds2D, word.progress(time), fontSize, color, theme)
                 LyricPainter.drawShaped(copy, shaped, 0f, 0f)
             } finally { copy.dispose() }
             start = end
@@ -71,8 +73,8 @@ object AmllWordPainter {
     }
 
     private fun highlight(shaped: ShapedText, bounds: java.awt.geom.Rectangle2D,
-                          progress: Double, fontSize: Float, color: Color): Paint {
-        val dim = Color(126, 129, 138)
+                          progress: Double, fontSize: Float, color: Color, theme: IslandTheme): Paint {
+        val dim = theme.dim
         val ltr = shaped.layout.isLeftToRight
         val boundary = if (ltr) bounds.x + bounds.width * progress else bounds.maxX - bounds.width * progress
         val feather = minOf(fontSize * .45, bounds.width * .6).toFloat().coerceAtLeast(.01f)

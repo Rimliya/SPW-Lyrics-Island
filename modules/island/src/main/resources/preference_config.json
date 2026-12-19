@@ -51,10 +51,17 @@
         },
         {
           "type": "switch",
+          "key": "control_playback_queue",
+          "title": "控制播放队列",
+          "default_value": false,
+          "summary": "在控制岛显示队列按钮。读取和切换宿主队列需授予曲库读取权限。支持提供后续队列的外部音源。"
+        },
+        {
+          "type": "switch",
           "key": "reduced_motion",
           "title": "低性能模式",
           "default_value": false,
-          "summary": "降低刷新率，使用简化高亮和模拟频谱，停用实时音频捕获、液态玻璃与复杂动效。"
+          "summary": "降低刷新率并简化动效，使用模拟频谱，流光背景改为静态，停用高斯模糊和液态玻璃。"
         }
       ]
     },
@@ -276,17 +283,23 @@
         {
           "type": "list",
           "key": "background_style",
-          "title": "背景样式（Windows）",
+          "title": "背景样式",
           "entries": [
             "经典背景",
+            "经典（浅色）",
+            "封面流光（AMLL）",
+            "高斯模糊",
             "液态玻璃（实验性）"
           ],
           "entry_values": [
             "classic",
+            "classic_light",
+            "artwork_flow",
+            "gaussian_blur",
             "liquid_glass"
           ],
           "default_value": "classic",
-          "summary": "液态玻璃使用实时桌面模糊、边缘折射、轻微色散与方向高光，需要 Windows 11 和 GPU 绘制，支持 SDR 与 HDR。背景不取封面颜色；不透明度调节中性基底。启用时词岛从系统录屏中排除；低性能或捕获不可用时使用经典背景，原因见关于窗口。液态玻璃与“经典背景材质”互斥：启用液态玻璃时，纯色、渐变、流光和迷彩均不会绘制或叠加；切回经典背景后材质设置才生效。"
+          "summary": "封面流光随封面变化，低性能模式下保持静态。高斯模糊与液态玻璃需要 Windows 11 和 GPU 绘制。高斯模糊跟随系统透明效果。液态玻璃支持 SDR 和 HDR，启用后词岛从系统录屏中排除。"
         },
         {
           "type": "list",
@@ -305,7 +318,7 @@
             "mosaic"
           ],
           "default_value": "solid",
-          "summary": "仅经典背景生效；选择液态玻璃时该材质完全不绘制，两套背景不会叠加。流光与迷彩使用封面多色调色板。"
+          "summary": "经典背景的多色流光和封面迷彩使用封面调色板。封面流光（AMLL）、高斯模糊和液态玻璃均独立绘制。"
         },
         {
           "type": "seekbar",
@@ -358,7 +371,7 @@
           "key": "background_cover_color",
           "title": "背景使用封面颜色",
           "default_value": true,
-          "summary": "从本地音频内嵌封面或同目录 cover/folder 图片取色，无封面时使用默认颜色。"
+          "summary": "经典背景和浅色经典背景可从内嵌封面或同目录的 cover、folder 图片取色。"
         },
         {
           "type": "list",

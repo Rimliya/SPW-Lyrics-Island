@@ -61,7 +61,7 @@ try {
 
     $requiredEntries = @(
         "classes/fonts/PingFang.ttc",
-        "classes/native/spw-spectrum.exe",
+        "classes/native/spw-island-engine.dll",
         "classes/native/spw-island-tray.exe",
         "classes/native/spw-island-glass.dll",
         "classes/native/spw-spout.dll",

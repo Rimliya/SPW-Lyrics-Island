@@ -61,6 +61,7 @@ class HostSettings(private val manager: ConfigManager, private val changed: () -
         clickThrough = config.get("click_through", accepted?.clickThrough ?: false),
         autoHideOnHover = config.get("auto_hide_on_hover", accepted?.autoHideOnHover ?: false),
         scrollVolume = config.get("scroll_volume", false),
+        controlPlaybackQueue = config.get("control_playback_queue", false),
         // Keep the original key so existing users retain their enabled setting after the rename.
         lowPerformance = config.get("reduced_motion", false),
         shape = IslandShape.fromStorage(config.get("shape", IslandShape.ROUNDED_RECTANGLE.storageName)),
@@ -126,7 +127,7 @@ class HostSettings(private val manager: ConfigManager, private val changed: () -
             // Decode numeric sliders without writing back during every form edit.
             val needsSave = positionRestored || fontRestored
             if (needsSave && !saveConfig()) return false
-            // A later host write can race with save(). Recheck the file on the next poll,
+            // A later host write can race with save(). Recheck the file on the next notification or retry,
             // and never decode the mutable helper again to replace our owned state.
             fingerprint = if (needsSave) null else bytes
             retry = needsSave

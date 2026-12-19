@@ -2,7 +2,7 @@
 
 ## 同步三个上游
 
-当前 Combined 在 fork subtree 上另外维护了选择性移植补丁；不能将上游版本号视为完整合并记录。先核对 [1.12.0-test.1 审阅记录](upstream-review-20261219.md)、[1.11.2 审阅记录](upstream-review-1.11.2.md)、[1.11.0-test.3 审阅记录](upstream-review-20261216.md) 和 [1.10.0 审阅记录](upstream-review-20261110.md)，从当前定制分支建立备份和工作分支，再按补丁范围移植。下面的脚本用于同步 fork 快照，不代表已自动完成最新 GaBoron 上游的定制适配。
+当前 Combined 在 fork subtree 上另外维护了选择性移植补丁；不能将上游版本号视为完整合并记录。先核对 [1.12.0-test.2 审阅记录](upstream-review-20261220.md)、[1.12.0-test.1 审阅记录](upstream-review-20261219.md)、[1.11.2 审阅记录](upstream-review-1.11.2.md)、[1.11.0-test.3 审阅记录](upstream-review-20261216.md) 和 [1.10.0 审阅记录](upstream-review-20261110.md)，从当前定制分支建立备份和工作分支，再按补丁范围移植。下面的脚本用于同步 fork 快照，不代表已自动完成最新 GaBoron 上游的定制适配。
 
 ```powershell
 ./scripts/sync-upstreams.ps1
@@ -30,6 +30,17 @@ git subtree pull --prefix modules/tag-workbench https://github.com/Rimliya/SPW-T
 ```powershell
 ./gradlew --no-daemon --stacktrace test combinedChecks plugin spoutChecks
 ./scripts/verify-spmod.ps1
+```
+
+词岛原生引擎和 Kotlin 必须一起构建。升级 Skiko 时，核对 `native/engine/Skiko.cpp` 绑定的 JNI 方法和 `_ptr` 字段。测试包使用根项目的 Windows x64 构建。若目录里保留了多个版本，向 `verify-spmod.ps1` 明确传入 `-Path`。
+
+可在已解锁的 Windows 桌面运行以下硬件检查。`blur`、`overlay` 和 `picker` 会创建临时测试窗口，字体选择结果只在测试进程内核对。
+
+```powershell
+foreach ($check in 'glyphs', 'flow', 'blur', 'overlay', 'picker') {
+    ./gradlew islandDesktopChecks "-PislandCheck=$check"
+    if ($LASTEXITCODE) { throw "检查未通过 $check" }
+}
 ```
 
 ## 发版

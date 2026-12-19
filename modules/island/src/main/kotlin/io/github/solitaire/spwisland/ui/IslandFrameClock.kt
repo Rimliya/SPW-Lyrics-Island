@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.solitaire.spwisland.ui
 
-import io.github.solitaire.spwisland.core.PerformanceProfile
-import java.awt.GraphicsDevice
-
-/** Track the overlay display's refresh rate and pace animation against monotonic deadlines. */
-internal class IslandFrameClock(private val nanoTime: () -> Long = System::nanoTime) {
-    companion object {
-        const val PAUSED_INTERVAL_NS = 50_000_000L
-    }
-    private var device: GraphicsDevice? = null
-    private var nextDisplayCheck = 0L
-    private var refreshRate = 60
-    private var started = nanoTime()
-    private var deadline = started
+/** Keep desktop rendering within its cap when Spout or a gesture requests an earlier wakeup. */
+internal class IslandFrameClock {
+    private var deadline = 0L
     private var pacedInterval = 0L
-
     private var cadenceStart: Long? = null
 
+    var started = 0L
+        private set
+
     fun frameStarted(now: Long) { started = now }
+
+    fun scheduled(now: Long, interval: Long, precise: Boolean, delay: Long) {
+        deadline = now + delay
+        pacedInterval = if (precise) interval else 0L
+    }
 
     /**
      * Rejects scheduler wakeups that arrive ahead of the requested desktop cadence.
@@ -34,26 +31,5 @@ internal class IslandFrameClock(private val nanoTime: () -> Long = System::nanoT
         }
         cadenceStart = now
         return null
-    }
-
-    fun interval(display: GraphicsDevice, profile: PerformanceProfile): Long {
-        val now = nanoTime()
-        if (device !== display || now >= nextDisplayCheck) {
-            device = display
-            refreshRate = runCatching { display.displayMode.refreshRate }.getOrDefault(0)
-                .takeIf { it > 0 } ?: 60
-            nextDisplayCheck = now + 2_000_000_000L
-        }
-        return 1_000_000_000L / minOf(refreshRate, profile.maxFrameRate)
-    }
-
-    fun delay(interval: Long, precise: Boolean = false): Long {
-        // Carry small wake/dispatch delays into the next wait instead of losing them on
-        // every frame. Rebase after a stall or a cadence change to avoid catch-up bursts.
-        val late = started - deadline
-        val keepPhase = precise && pacedInterval == interval && late in 0..(interval / 4)
-        deadline = (if (keepPhase) deadline else started) + interval
-        pacedInterval = if (precise) interval else 0L
-        return (deadline - nanoTime()).coerceAtLeast(1L)
     }
 }

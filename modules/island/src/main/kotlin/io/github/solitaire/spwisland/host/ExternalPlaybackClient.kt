@@ -1,6 +1,7 @@
 package io.github.solitaire.spwisland.host
 
 import io.github.solitaire.spwisland.core.PlaybackMode
+import io.github.solitaire.spwisland.core.PlaybackQueue
 import java.lang.management.ManagementFactory
 import java.net.HttpURLConnection
 import java.net.URI
@@ -25,6 +26,7 @@ internal class ExternalPlaybackClient {
         ExternalPlayback(
             sourceName = name, activatedAtNanos = value.number("activatedAtNanos"),
             playbackMode = externalModes[value.text("playbackMode")],
+            queueAvailable = value.containsKey("queueAvailable") && value["queueAvailable"] == true,
             provider = value.text("provider"), sessionId = value.text("sessionId"),
             revision = value.number("revision"), trackRevision = value.number("trackRevision"),
             uri = value.text("uri"), title = value.text("title"), artist = value.text("artist"),
@@ -50,6 +52,16 @@ internal class ExternalPlaybackClient {
         if (format !in setOf("ttml", "lrc", "empty") || content.length > 2_000_000 || spl.length > 2_000_000 ||
             offset !in -600_000L..600_000L) return null
         ExternalLyrics(format, content, spl, offset, value.number("revision"))
+    }.getOrNull()
+
+    /** Optional v1 queue. A token is valid only for this source, session and track revision. */
+    fun queue(track: ExternalPlayback): PlaybackQueue? = runCatching {
+        if (!track.queueAvailable || !current(track)) return null
+        val rows = server.invoke(track.sourceName, "queue",
+            arrayOf<Any>(track.sessionId, track.trackRevision, track.uri),
+            arrayOf("java.lang.String", "long", "java.lang.String")) as? Array<*> ?: return null
+        val queue = parseExternalQueue(rows) ?: return null
+        if (current(track)) queue else null
     }.getOrNull()
 
     fun control(track: ExternalPlayback, command: String, value: Long = 0): Boolean = runCatching {
@@ -98,6 +110,7 @@ internal data class ExternalPlayback(
     val uri: String, val title: String, val artist: String, val album: String, val coverUrl: String,
     val durationMs: Long, val positionMs: Long, val sampledAtNanos: Long, val playing: Boolean,
     val volumePercent: Int, val playbackSpeed: Double, val playbackMode: PlaybackMode? = null,
+    val queueAvailable: Boolean = false,
 ) {
     val identity: String get() = listOf(sourceName.canonicalName, provider, sessionId, trackRevision.toString(), uri)
         .joinToString("") { "${it.length}:$it" }
@@ -127,3 +140,20 @@ internal fun readExternalArtwork(url: String): ByteArray? = runCatching {
         connection.inputStream.use { input -> input.readNBytes(8_000_001).takeIf { it.size <= 8_000_000 } }
     } finally { connection.disconnect() }
 }.getOrNull()
+
+/** Providers may implement the MBean directly, without the sample publisher's validation. */
+internal fun parseExternalQueue(rows: Array<*>): PlaybackQueue? {
+    if (rows.size > 500) return null
+    val seen = HashSet<Long>()
+    val entries = rows.map { item ->
+        val row = item as? Array<*> ?: return null
+        if (row.size != 3) return null
+        val raw = row[0] as? String ?: return null
+        if (raw.length !in 1..19 || raw.any { it !in '0'..'9' }) return null
+        val token = raw.toLongOrNull()?.takeIf { it > 0 && seen.add(it) } ?: return null
+        val title = (row[1] as? String)?.takeIf { it.length <= 4096 } ?: return null
+        val artist = (row[2] as? String)?.takeIf { it.length <= 4096 } ?: return null
+        PlaybackQueue.Entry("external:$token", title, artist)
+    }
+    return PlaybackQueue(entries)
+}

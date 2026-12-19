@@ -15,6 +15,7 @@ object IslandSettingsDefaults {
         "hide_fullscreen" to true,
         "click_through" to defaults.clickThrough,
         "auto_hide_on_hover" to defaults.autoHideOnHover,
+        "control_playback_queue" to defaults.controlPlaybackQueue,
         "reduced_motion" to defaults.lowPerformance,
         "shape" to defaults.shape.storageName,
         "corner_roundness" to defaults.cornerRoundness,

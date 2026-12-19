@@ -1,5 +1,10 @@
 param([Parameter(Mandatory = $true)][string]$Output, [switch]$Regression)
 $ErrorActionPreference = 'Stop'
+if (-not $Regression) {
+    # Keep the old entry point building the complete glass DLL, including GaussianBackdrop.cpp.
+    & (Join-Path $PSScriptRoot 'build-native.ps1') -Component glass -Output $Output
+    return
+}
 $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $installation = & $locator -latest -products '*' -property installationPath
 if (-not $installation) { throw 'Visual Studio C++ tools are required to build desktop capture.' }
@@ -28,8 +33,7 @@ $arguments = @('/nologo', '/std:c++20', '/EHsc', '/O2', '/MT', '/W4', '/permissi
 foreach ($part in @('ucrt', 'shared', 'um', 'winrt', 'cppwinrt')) {
     $arguments += '/I' + (Join-Path $sdk.FullName $part)
 }
-$source = if ($Regression) { '..\test\DesktopReadbackRegression.cpp' } else { '..\native\glass\DesktopCapture.cpp' }
-if (-not $Regression) { $arguments += '/LD' }
+$source = '..\test\DesktopReadbackRegression.cpp'
 $arguments += @((Join-Path $PSScriptRoot $source),
     ('/Fo' + [System.IO.Path]::ChangeExtension($target, '.obj')), ('/Fe' + $target), '/link', '/INCREMENTAL:NO',
     ('/LIBPATH:' + (Join-Path $runtimeRoot 'lib\x64')),

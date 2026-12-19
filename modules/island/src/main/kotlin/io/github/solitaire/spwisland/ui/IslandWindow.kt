@@ -87,7 +87,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             if (globalPointer != null) globalPointer.location() != null else
                 IslandLog.attempt("IslandWindow", "overlayGraphicsConfiguration.attempt2") { MouseInfo.getPointerInfo() != null }.getOrDefault(false),
             globalPointer?.status.orEmpty(), spectrumFallback(), spectrumStatus(),
-            renderer.active, renderer.fallbackRendering, renderer.glassStatus)
+            renderer.active, renderer.fallbackRendering, renderer.glassStatus, renderer.flowFailure)
     }
     private var settings = store.read()
     private var nativeAvailable = true
@@ -120,12 +120,22 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     private val frameClock = IslandFrameClock()
     private val diagnostics = WindowDiagnostics()
     private var frameInterval by surface::frameBudgetNs
-    private val frameScheduler = IslandFrameScheduler { dispatchFrame() }
+    private val frameScheduler = IslandFrameScheduler(report) { dispatchFrame() }
 
     init {
         check(SwingUtilities.isEventDispatchThread())
         window.contentPane = surface
         window.setSize(width.toInt(), height.toInt())
+        val interaction = object : MouseAdapter() {
+            override fun mouseEntered(e: MouseEvent) = wakeForInput()
+            override fun mouseExited(e: MouseEvent) = wakeForInput()
+            override fun mousePressed(e: MouseEvent) = wakeForInput()
+            override fun mouseWheelMoved(e: MouseWheelEvent) = wakeForInput()
+        }
+        panel.addMouseListener(interaction)
+        panel.progress.addMouseListener(interaction)
+        panel.queue.addMouseListener(interaction)
+        panel.addMouseWheelListener(interaction)
         panel.addMouseListener(object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 IslandLog.guard("IslandWindow", "mousePressed.callback_failed") {
@@ -134,7 +144,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                         press = e.locationOnScreen
                         dragOrigin = mainOnScreen().location
                         dragAnchor = placementAnchor
-                        frameInterval = frameClock.interval(window.graphicsConfiguration.device, settings.performance)
+                        frameInterval = displayFrameInterval(window.graphicsConfiguration.device, settings.performance)
                     }
                 }
             }
@@ -206,6 +216,16 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     fun about() = menu.about()
     internal val presentedFrames: Long get() = renderer.frames + surface.presentedFrames
 
+    private fun displayFrameInterval(device: GraphicsDevice, profile: PerformanceProfile): Long =
+        frameScheduler.interval(device, profile, renderer.active && settings.desktopBackdrop != null)
+
+    private fun wakeForInput() {
+        if (closed || !settings.performance.preciseFrameTiming ||
+            frameInterval != IslandFrameScheduler.PAUSED_INTERVAL_NS) return
+        frameInterval = displayFrameInterval(window.graphicsConfiguration.device, settings.performance)
+        frameScheduler.schedule(System.nanoTime(), 0L, precise = false)
+    }
+
     private fun tick() {
         tickDesktop()
         if (!closed) spout?.nextDelayMs()?.let { frameInterval = minOf(frameInterval, it * 1_000_000L) }
@@ -217,7 +237,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         settings = store.read()
         val now = System.nanoTime()
         frameClock.frameStarted(now)
-        val pacingInterval = frameClock.interval(window.graphicsConfiguration.device, settings.performance)
+        val pacingInterval = displayFrameInterval(window.graphicsConfiguration.device, settings.performance)
         frameClock.earlyDeliveryDelay(now, pacingInterval)?.let {
             frameInterval = it
             return
@@ -325,7 +345,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             }
         }
         panel.expanded = showContent && surface.hoverPose.fullyShown && !controlsBlocked && !clickThrough &&
-            (dragging || panel.progress.dragging || hoverActive)
+            (dragging || panel.draggingControl || hoverActive)
         val visibleLines = activeLyrics.select(snap, settings.experimentalMultiLine)
         if (visibleLines != lastLines || snap.track != previousSnapshot?.track) {
             panel.outgoing = previousSnapshot?.takeIf { it.track == snap.track }
@@ -337,9 +357,12 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         } else 1.0
         panel.prepareLyrics(visibleLines)
         val desired = panel.desiredSize(screen.width)
-        val factor = if (performance.animateLayout) 1 - kotlin.math.exp(-dt * 15) else 1.0
-        val expansion = expandedMotion.update(panel.expanded, dt, !performance.animateLayout, settings.notch)
-        panel.controlsAnimating = expandedMotion.animating
+        val instantLayout = !performance.animateLayout
+        val factor = if (instantLayout) 1.0 else 1 - kotlin.math.exp(-dt * 15)
+        val queueReveal = panel.updateQueue(dt, instantLayout)
+        // Rejoin the list to the control edge before retracting the controls into the lyrics.
+        val expansion = expandedMotion.update(panel.expanded || queueReveal > 0, dt, instantLayout, settings.notch)
+        panel.controlsAnimating = expandedMotion.animating || panel.queueAnimating
         width += (desired.width - width) * factor
         height += (desired.height - height) * factor
         if (abs(width - desired.width) < .01) width = desired.width.toDouble()
@@ -361,7 +384,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             clickThrough && settings.autoHideOnHover, mouse, hoverRegion, dt,
             !performance.animateLayout, settings.notch, show = showContent)
         val controls = ControlIsland.place(screen, main, placementAnchor.vertical, settings.maxWidth,
-            expansion * surface.hoverPose.reveal.coerceIn(0.0, 1.0))
+            expansion * surface.hoverPose.reveal.coerceIn(0.0, 1.0), queueReveal)
         panel.controlIsland = controls
         val islandBounds = if (controls == null) main else Rectangle(
             main.x - controls.main.x, main.y - controls.main.y, controls.panelWidth, controls.panelHeight)
@@ -377,7 +400,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         canvasCapacity.update(
             maxOf(settings.maxWidth + canvasPadding.left + canvasPadding.right, presentationBounds.width),
             maxOf(targetCanvasHeight + canvasPadding.top + canvasPadding.bottom, presentationBounds.height), now,
-            settled = !dragging && !panel.progress.dragging && !expandedMotion.animating && panel.transition >= 1.0 &&
+            settled = !dragging && !panel.draggingControl && !panel.controlsAnimating && panel.transition >= 1.0 &&
                 abs(width - desired.width) < 1.0 && abs(height - desired.height) < 1.0)
         if (canvasCapacity.width < previousCanvasWidth || canvasCapacity.height < previousCanvasHeight) {
             panel.releaseBuffers()
@@ -456,12 +479,12 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             nativeAvailable && native.supportsClickThrough || inputRegion != null, topmostAvailable,
             if (settings.autoHideOnHover && clickThrough) mouse != null else null)
         if (health != null) recoverPresentationIfNeeded(health, now)
-        val displayInterval = frameClock.interval(device, performance)
+        val displayInterval = displayFrameInterval(device, performance)
         frameInterval = when {
-            press != null || !performance.animateLayout -> displayInterval
-            hoverVisibility.animating || expandedMotion.animating || panel.progressAnimating -> displayInterval
+            press != null || panel.draggingControl || !performance.animateLayout -> displayInterval
+            hoverVisibility.animating || panel.controlsAnimating || panel.progressAnimating -> displayInterval
             !snap.playing && panel.transition >= 1 && width == desired.width.toDouble() && height == desired.height.toDouble() ->
-                maxOf(displayInterval, IslandFrameClock.PAUSED_INTERVAL_NS)
+                maxOf(displayInterval, IslandFrameScheduler.PAUSED_INTERVAL_NS)
             else -> displayInterval
         }
     }
@@ -533,7 +556,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     private fun scheduleNextFrame() {
         if (closed) return
         val precise = surface.preciseFrameTiming && Platform.isWindows() && window.isVisible
-        frameScheduler.schedule(frameClock.delay(frameInterval, precise), precise)
+        val now = System.nanoTime()
+        val delay = frameScheduler.schedule(frameClock.started, frameInterval, precise, now)
+        frameClock.scheduled(now, frameInterval, precise, delay)
     }
 
     private fun dispatchFrame() {

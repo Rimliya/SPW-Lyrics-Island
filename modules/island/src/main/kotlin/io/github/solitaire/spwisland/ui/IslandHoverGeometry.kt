@@ -24,7 +24,7 @@ internal object IslandHoverGeometry {
         val key = MaskKey(width, height, shape, squircle, roundness, reveal, prewarm, controls)
         if (previous?.maskKey == key) return previous
         val body = if (reveal == 1.0 || prewarm) IslandGeometry.silhouette(width, height, shape, roundness, squircle)
-            else if (notch) IslandNotchGeometry.silhouette(w, h, roundness, reveal)
+            else if (notch || squircle) IslandOutline.body(w, h, notch, shape.roundness(roundness), reveal)
             else revealShape(w, h, shape, roundness, squircle, reveal)
         val lyrics = if (controls == null || controls.main.x == 0 && controls.main.y == 0) body
             else AffineTransform.getTranslateInstance(controls.main.x.toDouble(), controls.main.y.toDouble())
@@ -37,7 +37,7 @@ internal object IslandHoverGeometry {
 
     /** Reserve both the spreading attachment and the reveal crest before the animation starts. */
     fun padding(width: Int, height: Int, notch: Boolean): Insets {
-        val spread = if (notch) IslandNotchGeometry.attachmentSpread(width.toDouble(), height.toDouble()) else 0.0
+        val spread = if (notch) IslandGeometry.attachmentSpread(width.toDouble(), height.toDouble()) else 0.0
         val horizontal = ceil(maxOf(spread, width * .04) + 2.0).toInt()
         val bottom = if (notch) ceil(height * .06 + 2.0).toInt() else 2
         return Insets(if (notch) 0 else 2, horizontal, bottom, horizontal)

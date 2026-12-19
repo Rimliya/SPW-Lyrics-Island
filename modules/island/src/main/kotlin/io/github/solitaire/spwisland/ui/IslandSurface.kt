@@ -22,7 +22,7 @@ class IslandSurface(val island: IslandPanel) : JPanel(null) {
     internal var frameBudgetNs = 16_666_666L
     internal val preciseFrameTiming: Boolean
         get() = island.settings.performance.preciseFrameTiming && !hoverPose.fullyHidden &&
-            frameBudgetNs < IslandFrameClock.PAUSED_INTERVAL_NS
+            frameBudgetNs < IslandFrameScheduler.PAUSED_INTERVAL_NS
 
     internal fun <T> duringFrame(work: () -> T): T =
         if (preciseFrameTiming && com.sun.jna.Platform.isWindows()) framePower.duringFrame(island.settings.performance, work) else work()

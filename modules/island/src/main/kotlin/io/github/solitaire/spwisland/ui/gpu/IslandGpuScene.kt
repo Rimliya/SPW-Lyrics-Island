@@ -6,7 +6,7 @@ import io.github.solitaire.spwisland.ui.*
 import org.jetbrains.skia.*
 import io.github.solitaire.spwisland.platform.WindowsDesktopBackdrop
 
-/** Native Canvas scene: no Swing painting, Graphics2D objects or per-primitive translation adapter. */
+/** Compose the background, lyrics and controls on the same Skia canvas. */
 internal class IslandGpuScene : AutoCloseable {
     private val resources = IslandGpuResources()
     private val lyrics = IslandGpuLyrics(resources)
@@ -14,6 +14,7 @@ internal class IslandGpuScene : AutoCloseable {
     private val background = IslandGpuBackground(resources)
     private val controls = IslandGpuControls(resources, lyrics)
     val glassFailure get() = background.glassFailure
+    val flowFailure get() = background.flowFailure
     val glassWaitingForCrop get() = background.waitingForCrop
 
     fun paint(canvas: Canvas, frame: IslandGpuFrame, hover: IslandHoverGeometry.Frame,

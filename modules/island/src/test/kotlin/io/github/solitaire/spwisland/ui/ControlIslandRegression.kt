@@ -130,7 +130,9 @@ private fun checkControls(anchor: VerticalAnchor, shape: IslandShape, maxWidth: 
         checkInputRegion(surface, island)
         checkRenderedGap(panel, gap)
 
-        for (button in panel.components.filterIsInstance<JButton>()) {
+        val visible = panel.components.filterIsInstance<JButton>().filter { it.isVisible }
+        check(visible.size == 4 && visible.none { it.toolTipText == "播放队列" })
+        for (button in visible) {
             val center = Point(button.bounds.centerX.toInt(), button.bounds.centerY.toInt())
             check(island.bounds.contains(center) && SwingUtilities.getDeepestComponentAt(panel, center.x, center.y) === button)
             button.doClick(0)
@@ -207,10 +209,14 @@ private fun checkRenderedGap(panel: IslandPanel, gap: Point) {
         check(alpha(gap.x, panel.mainBounds.centerY.toInt()) > 0)
         check(alpha(gap.x, panel.progress.bounds.centerY.toInt()) > 0)
     }
+    checkControlPixels(panel) { pixel -> verify { x, y -> pixel(x, y) ushr 24 } }
+}
+
+internal fun checkControlPixels(panel: IslandPanel, verify: ((Int, Int) -> Int) -> Unit) {
     val image = BufferedImage(panel.width, panel.height, BufferedImage.TYPE_INT_ARGB_PRE)
     val g = image.createGraphics()
     try { panel.paint(g) } finally { g.dispose() }
-    verify { x, y -> image.getRGB(x, y) ushr 24 }
+    verify(image::getRGB)
     IslandGpuScene().use { scene ->
         Surface.makeRasterN32Premul(panel.width, panel.height).use { surface ->
             surface.canvas.clear(0)
@@ -218,7 +224,7 @@ private fun checkRenderedGap(panel: IslandPanel, gap: Point) {
             Bitmap().use { pixels ->
                 check(pixels.allocN32Pixels(panel.width, panel.height))
                 check(surface.readPixels(pixels, 0, 0))
-                verify { x, y -> pixels.getColor(x, y) ushr 24 }
+                verify(pixels::getColor)
             }
         }
     }

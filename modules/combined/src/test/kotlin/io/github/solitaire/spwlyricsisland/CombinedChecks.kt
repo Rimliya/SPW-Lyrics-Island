@@ -1,6 +1,9 @@
 package io.github.solitaire.spwlyricsisland
 
+import com.google.gson.JsonParser
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
+import io.github.solitaire.spwisland.core.IslandBackgroundStyle
+import io.github.solitaire.spwisland.core.IslandSettings
 import io.github.solitaire.spwlyrics.integration.BassTimingAudioDecoder
 import io.github.solitaire.spwlyrics.integration.workspace.LyricsWorkspacePageRegistry
 
@@ -12,6 +15,18 @@ fun main() {
     check(preferences.contains("\"tag-workbench.json\"")) {
         "tag-workbench.json is missing from merged preferences"
     }
+    val island = JsonParser.parseString(preferences).asJsonObject.getAsJsonArray("configs")
+        .map { it.asJsonObject }.filter { it.get("config")?.asString == "island.json" }
+        .flatMap { it.getAsJsonArray("preferences").map { row -> row.asJsonObject } }
+    val queue = island.single { it.get("key")?.asString == "control_playback_queue" }
+    check(!queue.get("default_value").asBoolean && !IslandSettings().controlPlaybackQueue)
+    val styles = island.single { it.get("key")?.asString == "background_style" }
+    val values = styles.getAsJsonArray("entry_values").map { it.asString }
+    check(values.size == styles.getAsJsonArray("entries").size())
+    check(values == IslandBackgroundStyle.entries.map { it.storageName })
+    check(styles.get("default_value").asString == IslandSettings().backgroundStyle.storageName)
+    check(resourceBytes("/native/spw-island-engine.dll").size > 1024)
+    check(ResourceAnchor::class.java.getResource("/native/spw-spectrum.exe") == null)
     check(resource("/META-INF/extensions.idx").trim() ==
         SPWLyricsIslandPlaybackExtension::class.java.name) { "Unexpected extension registration" }
     check(ResourceAnchor::class.java.getResourceAsStream("/native/windows-x64/ffmpeg.exe") == null) {

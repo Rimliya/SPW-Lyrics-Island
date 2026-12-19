@@ -150,8 +150,8 @@ tasks.processResources {
     from("modules/tag-workbench/native/COPYING") {
         into("licenses/tag-workbench"); rename { "libebur128-COPYING.txt" }
     }
-    dependsOn("buildSpectrum", "buildWindowsTray", "buildWindowsGlass", "buildSpout")
-    from(layout.buildDirectory.file("native/spw-spectrum.exe")) { into("native") }
+    dependsOn("buildWindowsEngine", "buildWindowsTray", "buildWindowsGlass", "buildSpout")
+    from(layout.buildDirectory.file("native/spw-island-engine.dll")) { into("native") }
     from(layout.buildDirectory.file("native/spw-island-tray.exe")) { into("native") }
     from(layout.buildDirectory.file("native/spw-spout.dll")) { into("native") }
     from(layout.buildDirectory.file("native/spw-island-glass.dll")) { into("native") }
@@ -169,8 +169,17 @@ tasks.processResources {
 
 tasks.test {
     useJUnitPlatform()
+    // Keep native test libraries, queue fixtures and JUnit temporary files inside this build.
+    systemProperty("java.io.tmpdir", temporaryDir.absolutePath)
     // The island verification programs are JavaExec entry points, not JUnit tests.
     failOnNoDiscoveredTests = false
+}
+
+tasks.register<JavaExec>("islandDesktopChecks") {
+    dependsOn("testClasses")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.solitaire.spwisland.ui.NativeDesktopChecks")
+    args(providers.gradleProperty("islandCheck").getOrElse("glyphs"))
 }
 
 tasks.register<JavaExec>("bassSmoke") {
@@ -205,35 +214,23 @@ tasks.register<JavaExec>("spoutLifecycle") {
     mainClass.set("io.github.solitaire.spwisland.ui.SpoutLifecycle")
 }
 
-tasks.register<Exec>("buildSpectrum") {
-    val output = layout.buildDirectory.file("native/spw-spectrum.exe")
-    inputs.files(fileTree("modules/island/native") { include("*.cs") })
-    outputs.file(output)
-    onlyIf { isWindows }
-    doFirst { output.get().asFile.parentFile.mkdirs() }
-    executable = "${System.getenv("WINDIR") ?: "C:/Windows"}/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    args(
-        "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/out:${output.get().asFile.absolutePath}",
-        file("modules/island/native/AudioInterop.cs").absolutePath,
-        file("modules/island/native/Spectrum.cs").absolutePath,
-        file("modules/island/native/ProcessLoopback.cs").absolutePath,
-        file("modules/island/native/SpectrumLevels.cs").absolutePath,
-    )
-}
-
-tasks.register<Exec>("buildWindowsTray") {
-    val output = layout.buildDirectory.file("native/spw-island-tray.exe")
-    inputs.files("modules/island/native/Tray.cs", "modules/island/native/NotificationIcon.cs")
-    outputs.file(output)
-    onlyIf { isWindows }
-    doFirst { output.get().asFile.parentFile.mkdirs() }
-    executable = "${System.getenv("WINDIR") ?: "C:/Windows"}/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    args(
-        "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
-        "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
-        "/out:${output.get().asFile.absolutePath}", file("modules/island/native/Tray.cs").absolutePath,
-        file("modules/island/native/NotificationIcon.cs").absolutePath,
-    )
+val jdkHome = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+for (component in listOf("glass", "engine", "tray")) {
+    tasks.register<Exec>("buildWindows" + component.replaceFirstChar { it.uppercase() }) {
+        val extension = if (component == "tray") "exe" else "dll"
+        val output = layout.buildDirectory.file("native/spw-island-$component.$extension")
+        inputs.files(fileTree("modules/island/native/$component") { include("*.cpp", "*.h") })
+        inputs.file("modules/island/tools/build-native.ps1")
+        outputs.file(output)
+        onlyIf { isWindows }
+        executable = "powershell.exe"
+        args("-NoProfile", "-File", file("modules/island/tools/build-native.ps1").absolutePath,
+            "-Component", component, "-Output", output.get().asFile.absolutePath)
+        if (component == "engine") {
+            inputs.files(jdkHome.map { it.file("include/jni.h") }, jdkHome.map { it.file("include/win32/jni_md.h") })
+            args("-JavaHome", jdkHome.get().asFile.absolutePath)
+        }
+    }
 }
 
 tasks.register<Exec>("configureSpout") {
@@ -251,18 +248,6 @@ tasks.register<Exec>("buildSpout") {
     doLast {
         copy { from("build/spout/Release/spw-spout.dll"); into("build/native") }
     }
-}
-tasks.register<Exec>("buildWindowsGlass") {
-    val output = layout.buildDirectory.file("native/spw-island-glass.dll")
-    inputs.files(fileTree("modules/island/native/glass") { include("*.cpp", "*.h") })
-    inputs.file("modules/island/tools/build-glass.ps1")
-    outputs.file(output)
-    onlyIf { isWindows }
-    executable = "powershell.exe"
-    args(
-        "-NoProfile", "-File", file("modules/island/tools/build-glass.ps1").absolutePath,
-        "-Output", output.get().asFile.absolutePath,
-    )
 }
 
 spmod {

@@ -11,6 +11,16 @@ object IslandGeometry {
     private var cachedKey: SilhouetteKey? = null
     private var cachedShape: Shape? = null
 
+    internal fun bodyStretch(width: Double, height: Double) = minOf(height * 1.25, width * .16)
+
+    internal fun attachmentSpread(width: Double, height: Double) =
+        bodyStretch(width, height) + minOf(height * .85, width * .14)
+
+    internal fun notchRadius(width: Double, height: Double, roundness: Int): Double {
+        val limit = minOf((width - 20).coerceAtLeast(0.0) / 2, (height - 14).coerceAtLeast(0.0))
+        return minOf(height * .45, 32.0, limit) * roundness.coerceIn(0, 100) / 100.0
+    }
+
     fun contentInset(width: Int, height: Int, shape: IslandShape, top: Int, bottom: Int,
                      cornerRoundness: Int = 60, squircle: Boolean = true): Float {
         val silhouette = silhouette(width, height, shape, cornerRoundness, squircle)
@@ -47,16 +57,16 @@ object IslandGeometry {
         if (key == cachedKey) return cachedShape!!
         val w = (width - 1).coerceAtLeast(0).toDouble()
         val h = (height - 1).coerceAtLeast(0).toDouble()
-        if (shape != IslandShape.NOTCH) {
-            val rounded = ContinuousCornerPath.roundedRectangle(w, h, roundness, squircle)
-            return cache(key, AffineTransform.getTranslateInstance(.5, .5).createTransformedShape(rounded))
+        if (squircle || shape == IslandShape.NOTCH) {
+            return cache(key, IslandOutline.body(w, h, shape == IslandShape.NOTCH, roundness))
         }
-        return cache(key, IslandNotchGeometry.silhouette(w, h, cornerRoundness.coerceIn(0, 100)))
+        val rounded = ContinuousCornerPath.roundedRectangle(w, h, roundness, squircle)
+        return cache(key, AffineTransform.getTranslateInstance(.5, .5).createTransformedShape(rounded))
     }
 
     fun progressEdgeInset(width: Int, height: Int, shape: IslandShape, cornerRoundness: Int): Double =
         if (shape == IslandShape.NOTCH)
-            10.5 + IslandNotchGeometry.bodyRadius(width - 1.0, height - 1.0, cornerRoundness.coerceIn(0, 100))
+            10.5 + notchRadius(width - 1.0, height - 1.0, cornerRoundness.coerceIn(0, 100))
         else minOf(frameInset(height.toDouble(), shape, cornerRoundness), width / 2.0)
 
     private fun cache(key: SilhouetteKey, shape: Shape): Shape {

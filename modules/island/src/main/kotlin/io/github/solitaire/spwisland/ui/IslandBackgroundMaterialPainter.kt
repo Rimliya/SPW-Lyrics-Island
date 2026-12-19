@@ -3,6 +3,7 @@ package io.github.solitaire.spwisland.ui
 
 import io.github.solitaire.spwisland.core.BackgroundMaterial
 import io.github.solitaire.spwisland.core.IslandSettings
+import io.github.solitaire.spwisland.core.IslandBackgroundStyle
 import java.awt.AlphaComposite
 import java.awt.Color
 import java.awt.Graphics2D
@@ -22,6 +23,10 @@ internal object IslandBackgroundMaterialPainter {
     fun paint(g: Graphics2D, shape: Shape, width: Int, height: Int, settings: IslandSettings,
               palette: IslandPalette) {
         val alpha = settings.opacity * 255 / 100
+        if (settings.backgroundStyle != IslandBackgroundStyle.CLASSIC) {
+            solid(g, shape, palette, alpha)
+            return
+        }
         when (settings.backgroundMaterial) {
             BackgroundMaterial.SOLID -> solid(g, shape, palette, alpha)
             BackgroundMaterial.LINEAR_GRADIENT -> gradient(g, shape, width, height, settings, palette, alpha)

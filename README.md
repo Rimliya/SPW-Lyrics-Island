@@ -8,7 +8,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前源码为 v1.12.0-test.1-BASS-GPU 测试版，最近的正式版为 v1.11.2-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前源码为 v1.12.0-test.2-BASS-GPU 测试版，最近的正式版为 v1.11.2-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
 [下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.11.2 更新日志](docs/changelog-1.11.2.md)
 
@@ -23,6 +23,14 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **桌面歌词**　在「灵动词岛」设置页调整外观与显示行为。Windows 玻璃背景支持 GPU 渲染和兼容回退。
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
+
+## v1.12.0-test.2 测试版
+
+- **播放队列**　在词岛设置或右键菜单开启「控制播放队列」，再点击控制岛的队列图标。每屏最多七行，可滚动、拖动滚动条或点选曲目。默认关闭。读取 SPW 本地队列需要曲库读取权限。外部音源可通过 [JMX v1](docs/external-playback-api.md) 提供后续曲目。
+- **背景**　新增经典浅色、Windows 高斯模糊和封面流光（AMLL）。经典深色仍提供原有的纯色、线性渐变、多色流光和封面迷彩碎色。低性能模式下封面流光使用静态底色，桌面材质回退到经典背景。Spout 不采集桌面后景。
+- **原生引擎**　Windows x64 引擎负责帧调度、逐字动画与批量绘制、播放时钟和进程频谱。字体窗口改用 Win32 和 DirectWrite，保留内置苹方、文字对齐和三种描边。托盘使用原生程序。
+
+[本轮上游审阅和验证记录](docs/upstream-review-20261220.md)
 
 ## v1.12.0-test.1 测试版
 
@@ -76,7 +84,7 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 | 模块 | 来源 | 记录版本 | 提交 |
 | --- | --- | --- | --- |
-| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `f59b579`（v2.1.0，含控制岛、外部播放顺序、玻璃与调度） |
+| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `0accf93`（v3.0.0，含可选队列、浅色、模糊、封面流光与原生引擎） |
 | `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd`；另选至 `04fe71f`（内容选择、打轴、SMB），选入 `94b9c8b`、`03e386b`（手动搜词排序），另选至 `4411b46`（v4.4.0，含 Together、录音 ID、播放协议与日志） |
 | `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` + 已选至 `50af8ec`（音频、标签读写） |
 
@@ -86,7 +94,7 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 ## 构建与发布
 
-本地完整构建需要 Windows、JDK 25、CMake、Visual Studio C++ 工具链和 .NET Framework 编译器。CI 使用 `windows-latest`：
+本地完整构建需要 Windows x64、JDK 25、CMake、Visual Studio C++ 工具链及带 C++/WinRT 的 Windows SDK。CI 在 `windows-latest` 上运行。
 
 - push 到 `main`：运行测试、`spoutChecks` 和打包，上传 artifact；
 - push `v*` tag：额外校验 tag 与 `gradle.properties` 版本一致，并创建 GitHub Release；
@@ -99,4 +107,4 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 ## 许可
 
-灵动词岛原创概念来自 Lyricify / WXRIW（CC BY-SA 4.0）。灵动词岛程序采用 GPL-3.0-only，AMLL 动画移植部分采用 AGPL-3.0-only；SPW Lyrics 采用 MIT；SPW Tag Workbench 采用 GPL-3.0-only，其 libebur128 组件采用 MIT。合并发行版保留全部 LICENSE、NOTICE 和第三方许可材料。详见 [NOTICE](NOTICE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [licenses](licenses)。
+灵动词岛原创概念来自 Lyricify / WXRIW（CC BY-SA 4.0）。灵动词岛程序采用 GPL-3.0-only，AMLL 逐字动画与封面流光移植部分采用 AGPL-3.0-only；SPW Lyrics 采用 MIT；SPW Tag Workbench 采用 GPL-3.0-only，其 libebur128 组件采用 MIT。合并发行版保留全部 LICENSE、NOTICE 和第三方许可材料。详见 [NOTICE](NOTICE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [licenses](licenses)。

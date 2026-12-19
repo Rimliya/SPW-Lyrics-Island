@@ -16,13 +16,17 @@ Windows 发送器静态链接 leadedge/Spout2 `2.007.017` 的 DirectX 11 必需�
 
 新增程序代码采用 [GPL-3.0-only](LICENSE)。Creative Commons 将 GPLv3 列为 [CC BY-SA 4.0 的单向兼容许可](https://creativecommons.org/compatible-licenses/)，因此代码贡献采用 GPLv3 不会替换原始创作的 CC BY-SA 许可。视觉设计及本文等文档按 CC BY-SA 4.0 提供。完整文本见 [CC-BY-SA-4.0.txt](licenses/CC-BY-SA-4.0.txt)。
 
-## AMLL 歌词动画
+## AMLL 歌词动画与封面流光
 
 [Apple Music-like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)，AMLL contributors（包括 Steve-xmh），采用 [AGPL-3.0](licenses/AGPL-3.0.txt)。参考版本为 `58ccd3ffae7ec4e9a6d1cdb0dd88ac8c767f68a8`。
 
 2026-09-04 将其 `packages/core/src/lyric-player/dom/lyric-line.ts` 中的逐字抬升、长音强调曲线、持续时间缩放和末词增强移植到 `AmllMotion.kt`，改用 Kotlin 按播放时间采样，并接入 Java2D 字形绘制与单行换行动画。未嵌入 AMLL 的 DOM、WebGL 或第三方弹簧实现。
 
-`AmllMotion.kt` 保持 **AGPL-3.0-only**，其他原有程序文件保留 **GPL-3.0-only**。依据 GPLv3 与 AGPLv3 的第 13 条组合分发，同时保留两份许可和完整对应源码；这不改变 Lyricify 原创的 CC BY-SA 4.0 许可。详见 [NOTICE](NOTICE) 中的来源、改动日期及组合说明。
+2026-12-19，GaBoron 将上述曲线适配到 `native/engine/AmllMotion.cpp`，用于批量计算字形簇的位移、缩放和发光。合并版在 2026-12-20 引入此实现，兼容绘制仍使用 Kotlin 版本。
+
+`IslandArtworkFlow.kt` 改编自 GaBoron 的 [AMLL into SPW](https://github.com/GaBoron/AMLL-into-SPW/tree/e56035ab24482d08cc4d30c2dc251724c1f858ca/src/main/kotlin/io/github/gaboron/amllspw) 中的 `ui/ArtworkFlowRenderer.kt` 和 `cover/BlurredCoverArtwork.kt`，将普通流光的封面预处理、多层旋转和切歌过渡适配到词岛轮廓和播放进度。噪声和暗角来自 SteveXMH 及 AMLL 贡献者的 [Mesh 片段着色器](https://github.com/amll-dev/applemusic-like-lyrics/blob/832bad5f16ec2a7f96d06707ef927c9a4d3713d3/packages/core/src/bg-render/mesh-renderer/mesh.frag.glsl)。
+
+`AmllMotion.kt`、`native/engine/AmllMotion.cpp` 和 `IslandArtworkFlow.kt` 保持 **AGPL-3.0-only**，其他原有程序文件保留 **GPL-3.0-only**。依据 GPLv3 与 AGPLv3 的第 13 条组合分发，同时保留两份许可和完整对应源码；这不改变 Lyricify 原创的 CC BY-SA 4.0 许可。详见 [NOTICE](NOTICE) 中的来源、改动日期及组合说明。
 
 ## 依赖与构建工具
 
@@ -37,8 +41,8 @@ Windows 发送器静态链接 leadedge/Spout2 `2.007.017` 的 DirectX 11 必需�
 | [Jaudiotagger](https://www.jthink.net/jaudiotagger/)，Paul Taylor 与 contributors | 随包提供未修改的 3.0.1，仅读取本地音频时长与内嵌封面；独立 JAR 可替换 | LGPL-2.1-or-later；附带 [许可全文](licenses/LGPL-2.1.txt) 与 `source/jaudiotagger-3.0.1-sources.jar` |
 | [MiSans](https://hyperos.mi.com/font)，Xiaomi | 不单独分发 MiSans 字体；内置苹方风格字体使用 MiSans VF 作为底包字形来源 | MiSans 字体许可；[许可文件](licenses/MiSans-License.pdf) |
 | 内置苹方风格字体，fork 维护者提供 | Windows 默认歌词字体；字体文件由用户提供并随包分发 | 来源与使用说明见 [PingFang-NOTICE.txt](licenses/PingFang-NOTICE.txt) |
-| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)，JetBrains / Android Open Source Project | Windows 字体窗口使用 Compose Desktop 1.12.1；随 Windows 包提供运行库 | Apache-2.0；保留 JAR 内声明与 [完整文本](licenses/Apache-2.0.txt) |
-| [Skiko](https://github.com/JetBrains/skiko/tree/v0.150.1)，JetBrains | 两平台词岛使用 0.150.1，Windows 字体窗口共用；随包提供 Windows x64 与 Linux x64 原生库 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) 与 [Skiko NOTICE](licenses/Skiko-NOTICE.txt) |
+| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)，JetBrains / Android Open Source Project | 独立模块构建引入的桌面运行库。Windows 字体窗口现使用 Win32 和 DirectWrite | Apache-2.0；保留 JAR 内声明与 [完整文本](licenses/Apache-2.0.txt) |
+| [Skiko](https://github.com/JetBrains/skiko/tree/v0.156.1)，JetBrains | 两平台词岛使用 0.156.1，Windows 字体窗口共用；随包提供 Windows x64 与 Linux x64 原生库 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) 与 [Skiko NOTICE](licenses/Skiko-NOTICE.txt) |
 | [Skia](https://skia.org/)，Google 与 contributors | Skiko 原生库中的绘制引擎 | BSD-3-Clause；附带 [许可全文](licenses/Skia-LICENSE.txt) |
 | [Kotlin / kotlinx.coroutines](https://github.com/JetBrains/kotlin)，JetBrains | 编译工具、标准库与绘制调度运行库；随包提供 | Apache-2.0；[完整文本](licenses/Apache-2.0.txt) |
 | [PF4J](https://github.com/pf4j/pf4j)，Decebal Suiu | 编译使用 3.12.0，由宿主提供 | Apache-2.0 |

@@ -14,7 +14,8 @@ internal data class IslandGpuFrame(
     val longTones: LongToneAnalysis, val bands: FloatArray, val transition: Double,
     val progressMode: BackgroundProgressMode, val progressOpacity: Double,
     val info: ShapedText?, val infoText: String?, val controls: List<Control>, val progress: PlaybackProgress.Presentation?,
-    val progressBounds: Rectangle?, val hoverPose: IslandHoverMotion.Pose, val surfaceX: Int, val surfaceY: Int
+    val progressBounds: Rectangle?, val hoverPose: IslandHoverMotion.Pose, val surfaceX: Int, val surfaceY: Int,
+    val queue: QueueContent? = null, val nativeBlur: Boolean = false
 ) {
     fun hoverGeometry(previous: IslandHoverGeometry.Frame? = null) = IslandHoverGeometry.frame(controlIsland?.main?.width ?: width,
         controlIsland?.main?.height ?: height, settings.shape, settings.cornerRoundness,

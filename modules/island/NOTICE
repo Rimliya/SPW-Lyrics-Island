@@ -44,6 +44,15 @@ Modified 2026-09-04 by GaBoron: ported float and per-character emphasis curves,
 duration scaling and terminal-word emphasis to Kotlin AmllMotion.kt. Java2D
 glyph rendering, gradient highlighting and the damped line spring integrate the
 port into a single-line SPW island; no AMLL DOM, WebGL or spring library is bundled.
+On 2026-12-19 GaBoron adapted the motion curves to native/engine/AmllMotion.cpp.
+On 2026-12-20 the combined plugin integrated the C++ implementation alongside
+the original Kotlin path and added the artwork flow background.
+IslandArtworkFlow.kt adapts ArtworkFlowRenderer.kt and BlurredCoverArtwork.kt
+by GaBoron from AMLL into SPW, revision e56035ab24482d08cc4d30c2dc251724c1f858ca.
+https://github.com/GaBoron/AMLL-into-SPW
+The grain and vignette use mesh.frag.glsl by SteveXMH and AMLL contributors,
+revision 832bad5f16ec2a7f96d06707ef927c9a4d3713d3.
+AmllMotion.kt, AmllMotion.cpp and IslandArtworkFlow.kt retain AGPL-3.0-only.
 Other original program files retain their
 GPL-3.0-only notices. The combined program is conveyed under the linking and
 combination permissions in section 13 of GPLv3 and AGPLv3; both licenses and

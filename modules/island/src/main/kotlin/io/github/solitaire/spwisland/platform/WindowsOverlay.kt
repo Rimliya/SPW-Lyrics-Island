@@ -6,9 +6,24 @@ import com.sun.jna.Platform
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.HWND
-import com.sun.jna.platform.win32.WinDef.RECT
-import com.sun.jna.platform.win32.WinUser.MONITORINFO
 import java.awt.Window
+
+/** State flags shared with native/engine/Overlay.cpp. Only the AWT handle lookup needs JNA. */
+internal object NativeOverlay {
+    init { WindowsEngine.ensureLoaded() }
+
+    const val TOPMOST = 2
+    const val VISIBLE = 4
+    const val MINIMIZED = 8
+    const val LAYERED = 16
+    const val TRANSPARENT = 32
+    const val HAS_BOUNDS = 64
+
+    external fun topmostState(window: Long, changed: Boolean, result: IntArray)
+    external fun clickThrough(window: Long, enabled: Boolean): Int
+    external fun fullscreen(window: Long): Boolean
+    external fun snapshot(window: Long, names: Array<String?>): IntArray
+}
 
 /** Windows-only capabilities. All access is from the Swing event thread. */
 class WindowsOverlay {
@@ -24,7 +39,7 @@ class WindowsOverlay {
     private var nextTopmostRefresh = 0L
     val supportsClickThrough: Boolean get() = user32 != null
     val supportsStableTranslucentCanvas: Boolean get() = user32 != null
-    private fun handle(window: Window) = HWND(Native.getWindowPointer(window))
+    private val state = IntArray(4)
     private fun existingHandle(window: Window, api: User32): HWND? {
         val pointer = Native.getWindowPointer(window) ?: return null
         if (Pointer.nativeValue(pointer) == 0L) return null
@@ -41,25 +56,16 @@ class WindowsOverlay {
         }
         val now = System.nanoTime()
         val foreground = api.GetForegroundWindow()
-        val peerChanged = hwnd != lastTopmostPeer
-        if (peerChanged) lastTopmostPeer = hwnd
-        val wasTopmost = api.GetWindowLong(hwnd, -20) and 8 != 0
-        val wasVisible = api.IsWindowVisible(hwnd)
-        val wasMinimized = api.GetWindowLong(hwnd, -16) and 0x20000000 != 0
-        if (!peerChanged && wasTopmost && wasVisible && !wasMinimized &&
-            foreground == lastForeground && now < nextTopmostRefresh) return true
-
-        // Recover only a policy-visible island, without activating another application.
-        if (wasMinimized) api.ShowWindow(hwnd, 4) // SW_SHOWNOACTIVATE
-        val flags = 0x0001 or 0x0002 or 0x0010 or 0x0200 or
-            if (!wasVisible || wasMinimized) 0x0040 else 0 // SWP_SHOWWINDOW
-        Native.setLastError(0)
-        val requested = api.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
-        val errorCode = if (requested) 0 else Native.getLastError()
-        val exists = api.IsWindow(hwnd)
-        val isTopmost = exists && api.GetWindowLong(hwnd, -20) and 8 != 0
-        val isVisible = exists && api.IsWindowVisible(hwnd)
-        val isMinimized = exists && api.GetWindowLong(hwnd, -16) and 0x20000000 != 0
+        val refresh = hwnd != lastTopmostPeer || foreground != lastForeground || now >= nextTopmostRefresh
+        NativeOverlay.topmostState(Pointer.nativeValue(hwnd.pointer), refresh, state)
+        val after = state[1]
+        val exists = after != 0
+        val isTopmost = after and NativeOverlay.TOPMOST != 0
+        val isVisible = after and NativeOverlay.VISIBLE != 0
+        val isMinimized = after and NativeOverlay.MINIMIZED != 0
+        // A healthy peer needs no SetWindowPos call between refreshes.
+        val requested = state[2] != 0 || (!refresh && state[0] == after && state[3] == 0)
+        val errorCode = state[3]
         if (!exists) {
             lastTopmostPeer = null
             return false
@@ -73,8 +79,9 @@ class WindowsOverlay {
             }
             error("无法维持词岛置顶：$errorCode（$detail）")
         }
+        lastTopmostPeer = hwnd
         lastForeground = foreground
-        nextTopmostRefresh = now + refreshIntervalNs
+        if (state[2] != 0) nextTopmostRefresh = now + refreshIntervalNs
         return true
     }
 
@@ -100,37 +107,11 @@ class WindowsOverlay {
     }
 
     fun clickThrough(window: Window, enabled: Boolean) {
-        val api = user32 ?: return
-        if (!window.isDisplayable) return
-        val hwnd = handle(window)
-        val old = api.GetWindowLong(hwnd, -20) // GWL_EXSTYLE
-        val flags = 0x20 or 0x80000 // WS_EX_TRANSPARENT | WS_EX_LAYERED
-        // Keep LAYERED: AWT uses it for per-pixel transparency even when unlocked.
-        val next = if (enabled) old or flags else old and 0x20.inv()
-        if (next != old) {
-            Native.setLastError(0)
-            val result = api.SetWindowLong(hwnd, -20, next)
-            check(result != 0 || Native.getLastError() == 0) { "无法更新词岛鼠标穿透：${Native.getLastError()}" }
-        }
+        if (user32 == null || !window.isDisplayable) return
+        val error = NativeOverlay.clickThrough(Native.getWindowID(window), enabled)
+        check(error == 0) { "无法更新词岛鼠标穿透：$error" }
     }
 
-    fun foregroundIsFullscreen(window: Window): Boolean {
-        val api = user32 ?: return false
-        if (!window.isDisplayable) return false
-        val foreground = api.GetForegroundWindow() ?: return false
-        if (foreground == handle(window)) return false
-        val className = CharArray(256)
-        api.GetClassName(foreground, className, className.size)
-        if (Native.toString(className) in setOf("Progman", "WorkerW", "Shell_TrayWnd")) return false
-        val monitor = api.MonitorFromWindow(foreground, 2) ?: return false
-        // Use native monitor coordinates on both sides, avoiding mixed-DPI coordinate comparisons.
-        if (monitor != api.MonitorFromWindow(handle(window), 2)) return false
-        val info = MONITORINFO()
-        if (!api.GetMonitorInfo(monitor, info).booleanValue()) return false
-        val rect = RECT()
-        if (!api.GetWindowRect(foreground, rect)) return false
-        val screen = info.rcMonitor
-        return rect.left <= screen.left && rect.top <= screen.top &&
-            rect.right >= screen.right && rect.bottom >= screen.bottom
-    }
+    fun foregroundIsFullscreen(window: Window): Boolean =
+        user32 != null && window.isDisplayable && NativeOverlay.fullscreen(Native.getWindowID(window))
 }

@@ -4,6 +4,7 @@ package io.github.solitaire.spwisland.ui
 import com.sun.jna.Platform
 import io.github.solitaire.spwisland.core.IslandBackgroundStyle
 import io.github.solitaire.spwisland.core.IslandSettings
+import io.github.solitaire.spwisland.core.desktopBackdrop
 import io.github.solitaire.spwisland.ui.gpu.SwingGlassMaterial
 import java.awt.Color
 import java.awt.AlphaComposite
@@ -56,7 +57,7 @@ internal open class LiquidGlassSurface(private val settings: () -> IslandSetting
 
     fun showWhenReady(show: () -> Unit) {
         check(SwingUtilities.isEventDispatchThread())
-        if (!usesGlass() || window?.isVisible == true) { show(); return }
+        if (settings().desktopBackdrop == null || window?.isVisible == true) { show(); return }
         pendingShow = show
         initializationTimeout.restart()
         updateMaterial()
@@ -65,15 +66,11 @@ internal open class LiquidGlassSurface(private val settings: () -> IslandSetting
 
     fun cancelShow() = release()
 
-    private fun usesGlass() = settings().let {
-        Platform.isWindows() && it.backgroundStyle == IslandBackgroundStyle.LIQUID_GLASS && !it.lowPerformance
-    }
-
-    private fun request(): SwingGlassMaterial.Request? {
+    private fun request(style: IslandBackgroundStyle): SwingGlassMaterial.Request? {
         val owner = window ?: return null
         if (width <= 1 || height <= 1) return null
         val scale = owner.graphicsConfiguration.defaultTransform
-        return SwingGlassMaterial.Request(width, height, arc, background.rgb,
+        return SwingGlassMaterial.Request(width, height, arc, background.rgb, style,
             scale.scaleX.toFloat(), scale.scaleY.toFloat(), owner.x, owner.y)
     }
 
@@ -83,7 +80,16 @@ internal open class LiquidGlassSurface(private val settings: () -> IslandSetting
     }
 
     private fun updateMaterial() {
-        if (usesGlass() && (pendingShow != null || isShowing)) request()?.let { renderer()?.prepare(it) }
+        if (pendingShow == null && !isShowing) return
+        val style = settings().desktopBackdrop
+        if (style != null) {
+            request(style)?.let { renderer()?.prepare(it) }
+        } else if (material != null || pendingShow != null) {
+            val show = pendingShow
+            release()
+            show?.invoke()
+            repaint()
+        }
     }
 
     fun refreshGpuFrame() = updateMaterial()
@@ -120,7 +126,7 @@ internal open class LiquidGlassSurface(private val settings: () -> IslandSetting
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            if (usesGlass()) request()?.let { renderer()?.prepare(it) } else release()
+            updateMaterial()
             if (gpuDrawing) {
                 g.composite = AlphaComposite.Clear
                 g.fillRect(0, 0, width, height)

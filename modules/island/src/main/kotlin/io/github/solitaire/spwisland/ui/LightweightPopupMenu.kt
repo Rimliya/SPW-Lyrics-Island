@@ -7,7 +7,7 @@ import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.HWND
 import io.github.solitaire.spwisland.platform.GlobalMenuDismisser
 import io.github.solitaire.spwisland.core.IslandSettings
-import io.github.solitaire.spwisland.core.IslandBackgroundStyle
+import io.github.solitaire.spwisland.core.desktopBackdrop
 import java.awt.*
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
@@ -82,9 +82,11 @@ internal class LightweightPopupMenu(private val owner: Window, private val repor
         }
     }
 
-    private fun update(entries: List<PopupMenuEntry>, useDark: Boolean) {
+    private fun update(entries: List<PopupMenuEntry>, systemDark: Boolean) {
         val nextKey = entries.map { LayoutKey(it.kind, it.id, it.label) }
-        val useGlass = usesGlass()
+        val current = settings()
+        val useDark = systemDark && !current.islandTheme.light
+        val useGlass = current.desktopBackdrop != null
         if (dark != useDark || glass != useGlass || layoutKey != nextKey) {
             dark = useDark
             glass = useGlass
@@ -194,9 +196,7 @@ internal class LightweightPopupMenu(private val owner: Window, private val repor
             bounds.width - insets.left - insets.right, bounds.height - insets.top - insets.bottom)
     }
 
-    private fun usesGlass() = settings().let {
-        Platform.isWindows() && it.backgroundStyle == IslandBackgroundStyle.LIQUID_GLASS && !it.lowPerformance
-    }
+    private fun usesGlass() = settings().desktopBackdrop != null
 
     private fun palette(useDark: Boolean) = if (useDark) Palette(
         Color(0x20, 0x20, 0x20), Color(0xF5, 0xF5, 0xF5), if (usesGlass()) Color(0xC6, 0xC6, 0xC6) else Color(0x9D, 0x9D, 0x9D),

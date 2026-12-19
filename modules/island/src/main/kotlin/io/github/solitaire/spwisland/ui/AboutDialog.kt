@@ -2,7 +2,7 @@
 package io.github.solitaire.spwisland.ui
 
 import io.github.solitaire.spwisland.platform.SystemTheme
-import io.github.solitaire.spwisland.core.IslandBackgroundStyle
+import io.github.solitaire.spwisland.core.desktopBackdrop
 import io.github.solitaire.spwisland.core.IslandSettings
 import com.sun.jna.Platform
 import java.awt.*
@@ -42,8 +42,9 @@ internal class AboutDialog(private val owner: Window, private val report: (Throw
 
     fun show() {
         check(SwingUtilities.isEventDispatchThread())
-        val useDark = !SystemTheme.isLight()
-        val useGlass = usesGlass()
+        val current = settings()
+        val useDark = useDarkPalette(current)
+        val useGlass = current.desktopBackdrop != null
         if (window == null || dark != useDark || glass != useGlass) {
             window?.dispose()
             dark = useDark
@@ -65,9 +66,15 @@ internal class AboutDialog(private val owner: Window, private val report: (Throw
         }
     }
 
+    private fun useDarkPalette(options: IslandSettings) = !options.islandTheme.light && !SystemTheme.isLight()
+
     private fun refreshStatus() {
         if (window == null) return
-        if (dark != !SystemTheme.isLight() || glass != usesGlass()) { show(); return }
+        val options = settings()
+        if (dark != useDarkPalette(options) || glass != (options.desktopBackdrop != null)) {
+            show()
+            return
+        }
         val current = status()
         if (current == displayedStatus) return
         displayedStatus = current
@@ -127,7 +134,9 @@ internal class AboutDialog(private val owner: Window, private val report: (Throw
             add(label("版权与许可", colors.text, 13f, true), BorderLayout.NORTH)
             add(WrappingText("视觉原创：Lyricify / WXRIW（XY Wang）· CC BY-SA 4.0\n" +
                 "歌词动画：AMLL contributors / Steve-xmh · AGPL-3.0-only\n" +
-                "其他程序：GPL-3.0-only · SPW API：Apache-2.0", colors.muted, ROW_WIDTH, 11.5f), BorderLayout.CENTER)
+                "流光背景：GaBoron / AMLL contributors · AGPL-3.0-only\n" +
+                "自有程序：GPL-3.0-only · SPW API：Apache-2.0\n" +
+                "内置字体：苹方（PingFang）", colors.muted, ROW_WIDTH, 11.5f), BorderLayout.CENTER)
             add(WrappingText("本插件独立改编；完整许可、署名与源码随安装包提供。", colors.muted, ROW_WIDTH, 11f), BorderLayout.SOUTH)
         }
         val body = ScrollableBody().apply {
@@ -266,10 +275,6 @@ internal class AboutDialog(private val owner: Window, private val report: (Throw
             if (target is Container) target.components.forEach(::attach)
         }
         attach(component)
-    }
-
-    private fun usesGlass(): Boolean = settings().let {
-        Platform.isWindows() && it.backgroundStyle == IslandBackgroundStyle.LIQUID_GLASS && !it.lowPerformance
     }
 
     private fun palette(useDark: Boolean, glass: Boolean): Palette {
