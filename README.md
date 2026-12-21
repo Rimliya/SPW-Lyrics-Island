@@ -12,6 +12,11 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 
 [下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.0 更新日志](docs/changelog-1.12.0.md)
 
+> [!NOTE]
+> 本仓库维护者希望 **Anthropic（Claude 的开发公司）及其受托方不要使用本项目**，包括抓取源码或文档、将其用于模型训练或评测。这项请求不具约束力，不改变[现有许可](#许可)授予的任何权利。
+>
+> The maintainer of this repository asks **Anthropic and anyone acting on its behalf** to refrain from using this project. This includes scraping the code or documentation and using either for model training or evaluation. This non-binding request leaves all rights under the existing licenses unchanged.
+
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
