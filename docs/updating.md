@@ -54,4 +54,4 @@ git tag v1.1.0-combined.1
 git push origin v1.1.0-combined.1
 ```
 
-tag 推送会触发 `.github/workflows/build.yml`，并自动创建 Release。Release 包含一个 `.spmod` 和一个源码 zip；workflow 会拒绝 tag 与 `gradle.properties` 不一致的发布。
+tag 推送会触发 `.github/workflows/build.yml`，并自动创建 Release。正式标签 `vX.Y.Z-BASS-GPU` 对应的 `docs/changelog-X.Y.Z.md` 存在时，工作流会把它用作发布说明。Release 包含一个 `.spmod` 和一个源码 zip；workflow 会拒绝 tag 与 `gradle.properties` 不一致的发布。

@@ -8,14 +8,14 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前源码为 v1.12.0-test.2-BASS-GPU 测试版，最近的正式版为 v1.11.2-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前版本为 v1.12.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.11.2 更新日志](docs/changelog-1.11.2.md)
+[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.0 更新日志](docs/changelog-1.12.0.md)
 
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 选用与版本对应的 `.spmod` 文件。v1.11.2 的包名为 `spw-lyrics-island-1.11.2-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
+2. 选用与版本对应的 `.spmod` 文件。v1.12.0 的包名为 `spw-lyrics-island-1.12.0-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -24,22 +24,17 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 
-## v1.12.0-test.2 测试版
+## v1.12.0 更新
 
 - **播放队列**　在词岛设置或右键菜单开启「控制播放队列」，再点击控制岛的队列图标。每屏最多七行，可滚动、拖动滚动条或点选曲目。默认关闭。读取 SPW 本地队列需要曲库读取权限。外部音源可通过 [JMX v1](docs/external-playback-api.md) 提供后续曲目。
 - **背景**　新增经典浅色、Windows 高斯模糊和封面流光（AMLL）。经典深色仍提供原有的纯色、线性渐变、多色流光和封面迷彩碎色。低性能模式下封面流光使用静态底色，桌面材质回退到经典背景。Spout 不采集桌面后景。
 - **原生引擎**　Windows x64 引擎负责帧调度、逐字动画与批量绘制、播放时钟和进程频谱。字体窗口改用 Win32 和 DirectWrite，保留内置苹方、文字对齐和三种描边。托盘使用原生程序。
-
-[本轮上游审阅和验证记录](docs/upstream-review-20261220.md)
-
-## v1.12.0-test.1 测试版
-
 - **悬停控制**　鼠标移到歌词上时，播放按钮和进度条在独立的控制岛上展开，歌词位置保持不变。接入外部播放协议并支持播放顺序的音源会显示切换按钮。
 - **液态玻璃**　Windows 11 的 Direct3D 后景支持 SDR 和 HDR。HDR 桌面按当前屏幕的 SDR 白位映射。捕获不可用时回退到经典背景。
 - **歌词与匹配**　为 SPW Together 保留选中的歌词行和逐字时间。支持用外部音源提供的录音 ID 辅助 AMLL 匹配。旧版缓存可离线重建播放文本。
 - **本地诊断**　在「SPW Lyrics」设置页选择歌词日志级别，复现问题后可导出 ZIP。导出文件留在本机。
 
-[上游审阅、合入范围和验证记录](docs/upstream-review-20261219.md)
+[完整更新日志](docs/changelog-1.12.0.md) · [词岛 3.0 审阅](docs/upstream-review-20261220.md) · [歌词 4.4 和词岛 2.1 审阅](docs/upstream-review-20261219.md)
 
 ## v1.11.2 更新
 
@@ -47,7 +42,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **升序与降序**　再次点击同一排序项即可切换方向。菜单保持展开，按钮和菜单内的箭头会同步变化。重启后保留排序项和方向。
 - **置顶规则**　「当前应用」和「自动搜索」仍按此顺序置顶，相同的候选只显示一次。
 
-参阅[本版更新日志](docs/changelog-1.11.2.md)、[上一版更新日志](docs/changelog-1.11.1.md)和[上游审阅记录](docs/upstream-review-1.11.2.md)。
+参阅 [v1.11.2 更新日志](docs/changelog-1.11.2.md)和[上游审阅记录](docs/upstream-review-1.11.2.md)。
 
 ## 功能
 
