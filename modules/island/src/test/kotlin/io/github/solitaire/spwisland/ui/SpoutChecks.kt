@@ -146,6 +146,10 @@ fun main() {
         val paletteCover = CoverArtwork(4, 1, intArrayOf(0xffff3020.toInt(), 0xffff3020.toInt(),
             0xff2060ff.toInt(), 0xff2060ff.toInt()))
         check(CoverColorExtractor.palette(paletteCover).size >= 2) { "Cover palette did not preserve multiple families" }
+        val artwork = native(settings.copy(backgroundStyle = IslandBackgroundStyle.ARTWORK_FLOW),
+            timed.copy(metadata = timed.metadata.copy(cover = paletteCover)))
+        check(artwork[0] == 0 && artwork.last() == 0 && premultiplied(artwork))
+        check(artwork.any { (it ushr 24) in 1..254 } && !artwork.contentEquals(plain))
         val materialBase = native(settings.copy(backgroundMaterial = BackgroundMaterial.SOLID), timed)
         for (material in BackgroundMaterial.entries.filter { it != BackgroundMaterial.SOLID }) {
             check(!materialBase.contentEquals(native(settings.copy(backgroundMaterial = material), timed))) {

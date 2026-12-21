@@ -23,16 +23,61 @@ internal fun checkArtworkFlow(gpu: Boolean = false) {
     println("Standard artwork flow, crop, motion, fades, progress and static fallback passed (GPU=$gpu)")
 }
 
-private class FlowFrames(private val settings: IslandSettings, private val context: DirectContext?) : AutoCloseable {
+internal fun checkSpoutArtworkFlow() {
+    val settings = IslandSettings(backgroundStyle = IslandBackgroundStyle.ARTWORK_FLOW, opacity = 80)
+    val art = CoverArtwork(2, 2, intArrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW))
+    val other = CoverArtwork(3, 3, IntArray(9) { if (it % 2 == 0) Color.WHITE else Color.BLACK })
+    SwingUtilities.invokeAndWait {
+        Library.load()
+        // Spout can draw at twice the logical resolution. Use the full shader as the reference.
+        FlowFrames(settings, null, scale = 2).use { reference ->
+            FlowFrames(settings, null, spout = true, scale = 2).use { output ->
+                fun compare(ms: Long, cover: CoverArtwork?, fill: Boolean) {
+                    reference.render(ms, cover, fill)
+                    output.render(ms, cover, fill)
+                    val expected = reference.bytes()
+                    val actual = output.bytes()
+                    var maxError = 0
+                    for (i in expected.indices) {
+                        if (i % 4 == 3) check(expected[i] == actual[i]) { "Spout flow changed alpha at byte $i" }
+                        else maxError = maxOf(maxError, abs((expected[i].toInt() and 255) - (actual[i].toInt() and 255)))
+                    }
+                    check(maxError <= 3) { "Spout flow RGB error $maxError at $ms ms" }
+                    println("Flow at $ms ms: identical alpha, max RGB error $maxError")
+                }
+                compare(0, art, false)
+                compare(2500, art, true)
+                compare(3000, other, true)
+                compare(3900, other, true)
+                compare(3900, art, true)
+                compare(6800, art, false)
+                compare(6900, null, true)
+                compare(7600, null, true)
+                compare(9800, null, true)
+            }
+        }
+    }
+}
+
+private class FlowFrames(
+    private val settings: IslandSettings,
+    private val context: DirectContext?,
+    spout: Boolean = false,
+    private val scale: Int = 1,
+) : AutoCloseable {
     private var now = 0L
     private val panel = materialPanel().apply { setSize(320, 56) }
     private val frame = panel.gpuFrame()
     private val hover = panel.frame()
-    private val surface = if (context == null) Surface.makeRasterN32Premul(320, 56) else
-        Surface.makeRenderTarget(context, true, ImageInfo(320, 56, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
+    private val surface = if (context == null) Surface.makeRasterN32Premul(320 * scale, 56 * scale) else
+        Surface.makeRenderTarget(context, true, ImageInfo(320 * scale, 56 * scale, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
     private val resources = IslandGpuResources()
-    private val background = IslandGpuBackground(resources) { now }
-    private val pixels = Bitmap().apply { check(allocN32Pixels(320, 56)) }
+    private val background = IslandGpuBackground(resources, spout) { now }
+    private val pixels = Bitmap().apply { check(allocN32Pixels(320 * scale, 56 * scale)) }
+
+    init { surface.canvas.scale(scale.toFloat(), scale.toFloat()) }
+
+    fun bytes(): ByteArray = checkNotNull(pixels.readPixels())
 
     fun render(ms: Long, cover: CoverArtwork?, fill: Boolean = false, low: Boolean = false): List<Int> {
         now = ms * 1_000_000L
@@ -46,7 +91,7 @@ private class FlowFrames(private val settings: IslandSettings, private val conte
         check(background.flowFailure == null) { background.flowFailure.orEmpty() }
         check(!background.waitingForCrop && surface.readPixels(pixels, 0, 0))
         check(pixels.getColor(0, 0) == 0)
-        return (32..288 step 16).map { x -> pixels.getColor(x, 28).also { check(it ushr 24 in 203..205) } }
+        return (32..288 step 16).map { x -> pixels.getColor(x * scale, 28 * scale).also { check(it ushr 24 in 203..205) } }
     }
 
     override fun close() {

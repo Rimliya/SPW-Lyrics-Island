@@ -7,7 +7,7 @@ import io.github.solitaire.spwisland.core.CoverArtwork
 import org.jetbrains.skia.*
 
 /** The island's existing render loop drives the flow. Only a new cover needs a blurred texture. */
-internal class IslandArtworkFlow(private val resources: IslandGpuResources) : AutoCloseable {
+internal class IslandArtworkFlow(private val resources: IslandGpuResources, spout: Boolean) : AutoCloseable {
     private class Texture(val image: Image) : AutoCloseable {
         val shader = image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR)
 
@@ -17,7 +17,41 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
         }
     }
 
-    private val effect = RuntimeEffect.makeForShader(SOURCE)
+    // Spout draws into a CPU buffer. Four rotating layers of an already blurred 96px cover
+    // need far fewer samples than the output path, grain, progress boundary and text.
+    private class RasterField : AutoCloseable {
+        private val surface = Surface.makeRasterN32Premul(FIELD_WIDTH, FIELD_HEIGHT)
+        private val paint = Paint().apply { blendMode = BlendMode.SRC }
+        private val finish = RuntimeEffect.makeForShader(SAMPLED + FINISH)
+
+        fun shade(field: RuntimeShaderBuilder, width: Float, height: Float, fill: Float, opacity: Float): Shader {
+            field.makeShader().use { shader ->
+                paint.shader = shader
+                try { surface.canvas.drawPaint(paint) } finally { paint.shader = null }
+            }
+            // Release all references to the snapshot after drawing, before reusing its pixels.
+            return surface.makeImageSnapshot().use { image ->
+                image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR).use { colors ->
+                    RuntimeShaderBuilder(finish).use { output ->
+                        output.child("colors", colors)
+                        output.uniform("origin", 0f, 0f)
+                        output.uniform("resolution", width, height)
+                        output.uniform("progress", fill, opacity)
+                        output.makeShader()
+                    }
+                }
+            }
+        }
+
+        override fun close() {
+            finish.close()
+            paint.close()
+            surface.close()
+        }
+    }
+
+    private val effect = RuntimeEffect.makeForShader(ARTWORK + if (spout) FIELD else FINISH)
+    private val raster = if (spout) RasterField() else null
     private val builder = RuntimeShaderBuilder(effect)
     private val paint = Paint().apply { isAntiAlias = true }
     private var incoming: Texture? = null
@@ -44,13 +78,18 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
 
         // Anchor the field to the lyric island so opening controls or the queue doesn't move its colors.
         val main = frame.controlIsland?.main
-        builder.uniform("origin", main?.x?.toFloat() ?: 0f, main?.y?.toFloat() ?: 0f)
-        builder.uniform("resolution", (main?.width ?: frame.width).coerceAtLeast(1).toFloat(),
-            (main?.height ?: frame.height).coerceAtLeast(1).toFloat())
+        val width = (main?.width ?: frame.width).coerceAtLeast(1).toFloat()
+        val height = (main?.height ?: frame.height).coerceAtLeast(1).toFloat()
+        builder.uniform("resolution", width, height)
         builder.uniform("phase", (((now - start) / 3_500_000_000.0) % (Math.PI * 8)).toFloat())
         builder.uniform("blend", blend)
-        builder.uniform("progress", fill, frame.progressOpacity.toFloat())
-        builder.makeShader().use { shader ->
+        val opacity = frame.progressOpacity.toFloat()
+        val result = raster?.shade(builder, width, height, fill, opacity) ?: run {
+            builder.uniform("origin", main?.x?.toFloat() ?: 0f, main?.y?.toFloat() ?: 0f)
+            builder.uniform("progress", fill, opacity)
+            builder.makeShader()
+        }
+        result.use { shader ->
             paint.setAlphaf(frame.settings.opacity / 100f)
             paint.shader = shader
             try { canvas.drawPath(path, paint) } finally { paint.shader = null }
@@ -122,6 +161,7 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
     override fun close() {
         paint.close()
         builder.close()
+        raster?.close()
         effect.close()
         incoming?.close()
         outgoing?.close()
@@ -132,14 +172,14 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
         val DEFAULT_ART = CoverArtwork(2, 2, intArrayOf(
             0xff284a89.toInt(), 0xff387a7d.toInt(), 0xff8a5687.toInt(), 0xff443e86.toInt()))
 
-        const val SOURCE = """
+        const val FIELD_WIDTH = 128
+        const val FIELD_HEIGHT = 40
+        const val ARTWORK = """
             uniform shader previousArt;
             uniform shader nextArt;
-            uniform float2 origin;
             uniform float2 resolution;
             uniform float phase;
             uniform float blend;
-            uniform float2 progress;
 
             float2 rotate(float2 p, float angle) {
                 float s = sin(angle);
@@ -159,9 +199,7 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
                 return base * (1.0 - sample.a * opacity) + sample.rgb * opacity;
             }
 
-            half4 main(float2 pixel) {
-                float2 local = pixel - origin;
-                float2 uv = local / resolution;
+            half3 fieldColor(float2 local) {
                 float extent = max(resolution.x, resolution.y);
                 float2 p = (local - resolution * 0.5) / extent;
                 float2 corner = resolution / (2.0 * extent);
@@ -175,6 +213,32 @@ internal class IslandArtworkFlow(private val resources: IslandGpuResources) : Au
                 float luminance = dot(color, weights);
                 color = max(half3(luminance) + (color - luminance) * 1.18, half3(0.0));
                 color *= 0.90 / (1.0 + max(0.0, dot(color, weights) - 0.22) * 1.4);
+                return color;
+            }
+        """
+
+        const val FIELD = """
+            half4 main(float2 pixel) {
+                return half4(fieldColor(pixel * resolution / float2($FIELD_WIDTH, $FIELD_HEIGHT)), 1.0);
+            }
+        """
+
+        const val SAMPLED = """
+            uniform float2 resolution;
+            uniform shader colors;
+            half3 fieldColor(float2 local) {
+                return colors.eval(local / resolution * float2($FIELD_WIDTH, $FIELD_HEIGHT)).rgb;
+            }
+        """
+
+        const val FINISH = """
+            uniform float2 origin;
+            uniform float2 progress;
+            half4 main(float2 pixel) {
+                float2 local = pixel - origin;
+                float2 uv = local / resolution;
+                half3 color = fieldColor(local);
+                half3 weights = half3(0.2126, 0.7152, 0.0722);
                 float vignette = 1.0 - smoothstep(0.3, 0.8, distance(uv, float2(0.5)));
                 color *= 0.85 + vignette * 0.15;
                 float noise = fract(52.9829189 * fract(dot(local, float2(0.06711056, 0.00583715))));

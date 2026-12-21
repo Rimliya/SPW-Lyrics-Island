@@ -10,6 +10,7 @@ import kotlin.math.*
 import io.github.solitaire.spwisland.platform.WindowsDesktopBackdrop
 
 internal class IslandGpuBackground(private val resources: IslandGpuResources,
+                                   private val spout: Boolean = false,
                                    private val nanoTime: () -> Long = System::nanoTime) : AutoCloseable {
     private val glass = IslandLiquidGlass()
     private var flow: IslandArtworkFlow? = null
@@ -53,7 +54,7 @@ internal class IslandGpuBackground(private val resources: IslandGpuResources,
         }
         if (flowFailure != null) return false
         return try {
-            val renderer = flow ?: IslandArtworkFlow(resources).also { flow = it }
+            val renderer = flow ?: IslandArtworkFlow(resources, spout).also { flow = it }
             renderer.draw(canvas, path, frame, fill, nanoTime())
             true
         } catch (error: Throwable) {

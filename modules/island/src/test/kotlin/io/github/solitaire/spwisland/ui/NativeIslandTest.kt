@@ -15,6 +15,7 @@ class NativeIslandTest {
     @Test fun classicLight() = checkClassicLight()
     @Test fun fontPreview() = checkFontPreview()
     @Test fun artworkFlow() = checkArtworkFlow()
+    @Test fun spoutArtworkFlow() = checkSpoutArtworkFlow()
     @Test fun gaussianBlur() = checkGaussianBlur()
     @Test fun queueSelection() = checkQueueSelection()
     @Test fun queuePlacement() = checkQueuePlacement()

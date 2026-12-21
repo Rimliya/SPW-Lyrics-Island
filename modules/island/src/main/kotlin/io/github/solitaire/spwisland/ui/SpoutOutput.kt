@@ -132,7 +132,7 @@ internal class SkiaSpoutPainter : AutoCloseable {
 
     private fun newScene(): IslandGpuScene {
         SkikoRuntime.load()
-        return IslandGpuScene().also { scene = it }
+        return IslandGpuScene(spout = true).also { scene = it }
     }
 
     private fun surfaceFor(targetAddress: Long, outputWidth: Int, outputHeight: Int): Surface {

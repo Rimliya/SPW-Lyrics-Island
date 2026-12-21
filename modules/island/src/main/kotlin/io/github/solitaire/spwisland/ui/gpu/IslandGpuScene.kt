@@ -7,11 +7,11 @@ import org.jetbrains.skia.*
 import io.github.solitaire.spwisland.platform.WindowsDesktopBackdrop
 
 /** Compose the background, lyrics and controls on the same Skia canvas. */
-internal class IslandGpuScene : AutoCloseable {
+internal class IslandGpuScene(spout: Boolean = false) : AutoCloseable {
     private val resources = IslandGpuResources()
     private val lyrics = IslandGpuLyrics(resources)
     private val sides = IslandGpuSides(resources)
-    private val background = IslandGpuBackground(resources)
+    private val background = IslandGpuBackground(resources, spout)
     private val controls = IslandGpuControls(resources, lyrics)
     val glassFailure get() = background.glassFailure
     val flowFailure get() = background.flowFailure
