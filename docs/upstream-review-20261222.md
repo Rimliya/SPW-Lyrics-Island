@@ -1,4 +1,4 @@
-# 1.12.1-test.1 上游审阅
+# 1.12.1 上游审阅
 
 2026-12-22 从合并版 `29b05a8` 和[上一轮审阅](upstream-review-20261220.md)继续核对三个上游的默认分支。目标仍为 Windows x64、SPW 1.20.0、Workshop API dev24 和 Java 25。
 
