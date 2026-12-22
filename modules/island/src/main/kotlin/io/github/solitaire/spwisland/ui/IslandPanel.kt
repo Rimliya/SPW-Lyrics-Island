@@ -134,9 +134,8 @@ class IslandPanel(private val actions: PlaybackActions, report: (Throwable) -> U
         this@IslandPanel.add(this)
     }
     fun desiredSize(availableWidth: Int): Dimension = lyricsLayout().size(minOf(settings.maxWidth, availableWidth))
-    internal val reservedContentHeight: Int
-        get() = maxOf(lyricsLayout().preferredHeight, lyricsPreparation.preparedHeight) +
-            ControlIsland.EXTENT
+    internal val reservedLyricsHeight: Int
+        get() = maxOf(lyricsLayout().preferredHeight, lyricsPreparation.preparedHeight)
 
     internal fun prepareLyrics(lines: List<LyricLine>) {
         measuredLayout = lyricLayouts.forSnapshot(snapshot, settings, lines)

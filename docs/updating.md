@@ -2,7 +2,9 @@
 
 ## 同步三个上游
 
-当前 Combined 在 fork subtree 上另外维护了选择性移植补丁；不能将上游版本号视为完整合并记录。先核对 [1.12.0-test.2 审阅记录](upstream-review-20261220.md)、[1.12.0-test.1 审阅记录](upstream-review-20261219.md)、[1.11.2 审阅记录](upstream-review-1.11.2.md)、[1.11.0-test.3 审阅记录](upstream-review-20261216.md) 和 [1.10.0 审阅记录](upstream-review-20261110.md)，从当前定制分支建立备份和工作分支，再按补丁范围移植。下面的脚本用于同步 fork 快照，不代表已自动完成最新 GaBoron 上游的定制适配。
+合并版在 fork subtree 上选择性移植补丁。先核对 [1.12.1-test.1 审阅记录](upstream-review-20261222.md)中的审阅终点和实际选入范围，再从当前定制分支建立备份和工作分支。下面的脚本仅同步 fork 快照，GaBoron 上游的改动仍需单独审阅和适配。
+
+历史记录可查阅 [1.12.0-test.2](upstream-review-20261220.md)、[1.12.0-test.1](upstream-review-20261219.md)、[1.11.2](upstream-review-1.11.2.md)、[1.11.0-test.3](upstream-review-20261216.md) 和 [1.10.0](upstream-review-20261110.md)。
 
 ```powershell
 ./scripts/sync-upstreams.ps1

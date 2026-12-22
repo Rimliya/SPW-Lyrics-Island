@@ -8,7 +8,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前版本为 v1.12.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前源码为 v1.12.1-test.1-BASS-GPU 测试版，最近的正式版为 v1.12.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
 [下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.0 更新日志](docs/changelog-1.12.0.md)
 
@@ -28,6 +28,12 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **桌面歌词**　在「灵动词岛」设置页调整外观与显示行为。Windows 玻璃背景支持 GPU 渲染和兼容回退。
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
+
+## v1.12.1-test.1 测试版
+
+修复首次展开播放队列时桌面词岛窗口可能跳动或改变大小的问题。开启「控制播放队列」后，窗口会提前为列表留出空间。未展开时，透明区域不响应点击。队列开关仍默认关闭。
+
+本轮未接入词岛和歌词上游新增的可选遥测。[上游审阅记录](docs/upstream-review-20261222.md)
 
 ## v1.12.0 更新
 
@@ -84,9 +90,11 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 | 模块 | 来源 | 记录版本 | 提交 |
 | --- | --- | --- | --- |
-| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目；录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `0accf93`（v3.0.0，含可选队列、浅色、模糊、封面流光与原生引擎） |
+| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目、录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `0accf93`（v3.0.0，含可选队列、浅色、模糊、封面流光与原生引擎），另选入 `4849adf`（v3.1.0 队列窗口修复，审阅至 `dceb93a`） |
 | `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd`；另选至 `04fe71f`（内容选择、打轴、SMB），选入 `94b9c8b`、`03e386b`（手动搜词排序），另选至 `4411b46`（v4.4.0，含 Together、录音 ID、播放协议与日志） |
 | `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` + 已选至 `50af8ec`（音频、标签读写） |
+
+SPW Lyrics 已审阅至 v4.5.0（`bc5adb7`），合并版沿用 v4.4.0 的选入范围。
 
 插件作者为 **solitaire + 大肥鱼**。感谢原作者 GaBoron 以及标签工作台的 univers629 / salt-workshop contributors。
 

@@ -11,6 +11,7 @@ internal data class ControlIsland(val main: Rectangle, val bounds: Rectangle, va
     val above = bounds.y < main.y
     val panelWidth = maxOf(main.x + main.width, bounds.x + bounds.width, queue?.right ?: 0)
     val panelHeight = main.height + maxOf(HEIGHT, queue?.bounds?.height ?: 0) + GAP + BOUNCE
+
     val infoX = bounds.x + INFO_INSET
     val infoWidth = bounds.width - 2 * INFO_INSET
     val infoBaseline = bounds.y + 25f
@@ -31,6 +32,9 @@ internal data class ControlIsland(val main: Rectangle, val bounds: Rectangle, va
     val offset = RELEASE_GAP + (GAP + 1 - RELEASE_GAP) * travel + bounce(expansion)
     val centerY = if (above) main.y + .5 - offset - height / 2 else main.height - .5 + offset + height / 2
 
+    fun panelBounds(lyrics: Rectangle) =
+        Rectangle(lyrics.x - main.x, lyrics.y - main.y, panelWidth, panelHeight)
+
     fun retainsHover(x: Int, y: Int, margin: Int): Boolean {
         // The gap retains an existing hover, but never participates in hit testing.
         fun near(rect: Rectangle) = x >= rect.x - margin && x < rect.x + rect.width + margin &&
@@ -47,6 +51,8 @@ internal data class ControlIsland(val main: Rectangle, val bounds: Rectangle, va
         const val GAP = 10
         const val BOUNCE = 4
         const val EXTENT = HEIGHT + GAP + BOUNCE
+        const val QUEUE_EXTENT = QueueIsland.MAX_HEIGHT + GAP + BOUNCE
+        const val QUEUE_WIDTH = WIDTH + GAP + QueueIsland.WIDTH
         const val PINCH = .46
         private const val CONTENT_START = .68
         const val DIAMETER = 36.0

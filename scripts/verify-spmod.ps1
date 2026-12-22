@@ -96,9 +96,6 @@ try {
     }
 
     $libraries = @($entries.Keys | Where-Object { $_ -match "^lib/.+\.jar$" })
-    if (@($libraries | Where-Object { $_ -match "^lib/kotlin-stdlib-" }).Count) {
-        throw "Package must not bundle the host-provided Kotlin standard library"
-    }
     $duplicateLibraries = @($libraries | ForEach-Object { Split-Path $_ -Leaf } |
         Group-Object | Where-Object Count -gt 1)
     if ($duplicateLibraries.Count) { throw "Duplicate library file names: $($duplicateLibraries.Name -join ', ')" }
@@ -119,6 +116,10 @@ try {
     }
     foreach ($library in $libraries) {
         $name = Split-Path $library -Leaf
+        # Gradle can prefix colliding filenames with their Maven group.
+        if ($name -match '(^|-)(kotlin-stdlib|kotlinx-coroutines-core|jna)(-|\.jar$)') {
+            throw "Host-provided runtime library must not be packaged: $name"
+        }
         if ($name -match '^(?:salt-|ui2-desktop-|core-desktop-|haze-)') {
             throw "Shared host UI library must not be packaged: $name"
         }

@@ -386,20 +386,11 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         val controls = ControlIsland.place(screen, main, placementAnchor.vertical, settings.maxWidth,
             expansion * surface.hoverPose.reveal.coerceIn(0.0, 1.0), queueReveal)
         panel.controlIsland = controls
-        val islandBounds = if (controls == null) main else Rectangle(
-            main.x - controls.main.x, main.y - controls.main.y, controls.panelWidth, controls.panelHeight)
-        val hoverPadding = IslandHoverGeometry.padding(currentWidth, currentHeight, settings.notch)
-        val presentationBounds = Rectangle(islandBounds.x - hoverPadding.left, islandBounds.y - hoverPadding.top,
-            islandBounds.width + hoverPadding.left + hoverPadding.right,
-            islandBounds.height + hoverPadding.top + hoverPadding.bottom).intersection(screen)
-        val targetCanvasHeight = maxOf(currentHeight, desired.height, panel.reservedContentHeight,
-            settings.fontSize * 4 + ControlIsland.EXTENT + 60)
-        val canvasPadding = IslandHoverGeometry.padding(maxOf(settings.maxWidth, currentWidth), targetCanvasHeight, settings.notch)
+        val islandBounds = controls?.panelBounds(main) ?: main
         val previousCanvasWidth = canvasCapacity.width
         val previousCanvasHeight = canvasCapacity.height
-        canvasCapacity.update(
-            maxOf(settings.maxWidth + canvasPadding.left + canvasPadding.right, presentationBounds.width),
-            maxOf(targetCanvasHeight + canvasPadding.top + canvasPadding.bottom, presentationBounds.height), now,
+        val bounds = canvasCapacity.place(screen, main, islandBounds, placementAnchor, settings,
+            desired.height, panel.reservedLyricsHeight, if (stableTranslucentCanvas) window.bounds else null, now,
             settled = !dragging && !panel.draggingControl && !panel.controlsAnimating && panel.transition >= 1.0 &&
                 abs(width - desired.width) < 1.0 && abs(height - desired.height) < 1.0)
         if (canvasCapacity.width < previousCanvasWidth || canvasCapacity.height < previousCanvasHeight) {
@@ -407,11 +398,6 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
             window.releaseFrame()
         }
         surface.renderCapacity.setSize(canvasCapacity.width, canvasCapacity.height)
-        val preferredCanvas = IslandPlacement.bounds(screen, IslandPlacement.anchorPoint(presentationBounds, placementAnchor),
-            canvasCapacity.width, canvasCapacity.height, placementAnchor)
-        val bounds = if (stableTranslucentCanvas) {
-            IslandPlacement.stableCanvasBounds(screen, presentationBounds, preferredCanvas, window.bounds)
-        } else presentationBounds
         val resized = window.width != bounds.width || window.height != bounds.height
         if (window.bounds != bounds) window.bounds = bounds
         if (resized) window.validate()
