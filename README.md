@@ -1,7 +1,5 @@
 # SPW Lyrics Island
 
-> 本地功能预览 · 1.12.2-test.1-BASS-GPU。基于以下 1.12.1 正式版，附带 [OBS Spout2 直播背景滤镜和按需输出说明](modules/island/obs/README.md)。普通 Spout2 Capture 默认可直接使用。未发布到正式频道。
-
 SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整合为一个 Salt Player for Windows 插件。你可以在桌面查看逐字歌词，在工作台搜索、校对歌词或用宿主 BASS 打轴，也可以把透明词岛单独输出到 OBS。
 
 <p align="center">
@@ -10,9 +8,9 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前正式版为 v1.12.1-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前正式版为 v1.12.2-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.1 更新日志](docs/changelog-1.12.1.md)
+[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.2 更新日志](docs/changelog-1.12.2.md)
 
 > [!NOTE]
 > 本仓库维护者希望 **Anthropic（Claude 的开发公司）及其受托方不要使用本项目**，包括抓取源码或文档、将其用于模型训练或评测。这项请求不具约束力，不改变[现有许可](#许可)授予的任何权利。
@@ -22,7 +20,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 选用与版本对应的 `.spmod` 文件。v1.12.1 的包名为 `spw-lyrics-island-1.12.1-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
+2. 选用与版本对应的 `.spmod` 文件。v1.12.2 的包名为 `spw-lyrics-island-1.12.2-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -30,7 +28,13 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **桌面歌词**　在「灵动词岛」设置页调整外观与显示行为。Windows 玻璃背景支持 GPU 渲染和兼容回退。
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
-- **OBS 直播背景（测试版）**　在 Spout2 设置里导出脚本，可给场景添加液态玻璃或背景模糊。仅使用配套场景滤镜时，可开启按需发送。普通 Spout2 Capture 用户请保持此项关闭。[上游审阅与选入范围](docs/upstream-review-20261225.md)
+- **OBS 直播背景（可选）**　在 Spout2 设置里导出脚本，给目标场景加上「SPW 词岛 · 直播背景」滤镜。背景可以透过词岛产生折射或模糊效果。[滤镜安装与回退](modules/island/obs/README.md)
+
+## v1.12.2 更新
+
+新增 OBS 场景滤镜和按需发送。只用配套滤镜时，可以开启「仅在 OBS 场景滤镜使用时发送」。切到不含滤镜的场景后，若没有预览或投影继续渲染，发送器约两秒后释放。**普通 Spout2 Capture 和其他接收端请保持此项关闭。**
+
+发送端升级到 Spout2 SDK 2.007.018，并改进了帧调度。暂停后，静态词岛会降至每秒一帧，流光等动态效果继续刷新。[完整更新日志](docs/changelog-1.12.2.md) · [上游审阅记录](docs/upstream-review-20261225.md)
 
 ## v1.12.1 更新
 

@@ -1,6 +1,6 @@
-# 上游审阅与 OBS 场景滤镜预览
+# 上游审阅与 OBS 场景滤镜
 
-本地合并版 `1.12.2-test.1-BASS-GPU` 以 `7fc7d74` 为基线。对照[上一轮审阅](upstream-review-20261222.md)，本次主要处理 OBS 输出。安装与回退见[配套滤镜说明](../modules/island/obs/README.md)。
+合并版 `1.12.2-BASS-GPU` 以 `7fc7d74` 为基线。对照[上一轮审阅](upstream-review-20261222.md)，本次主要处理 OBS 输出。安装与回退见[配套滤镜说明](../modules/island/obs/README.md)。
 
 | 项目 | 审阅范围 | 本次处理 |
 | --- | --- | --- |
@@ -27,6 +27,6 @@
 
 ## 单独评估的变更
 
-[词岛 3.2.0](https://github.com/GaBoron/SPW-island/releases/tag/v3.2.0) 合并了前景取色选项并移除旧键，未自动迁移。还调整了逐字动效、双显卡检测、翻译与音译识别，并加入强制唤醒快捷键。这个预览保留当前桌面样式、快捷键与配置格式。
+[词岛 3.2.0](https://github.com/GaBoron/SPW-island/releases/tag/v3.2.0) 合并了前景取色选项并移除旧键，未自动迁移。还调整了逐字动效、双显卡检测、翻译与音译识别，并加入强制唤醒快捷键。本次更新保留当前桌面样式、快捷键与配置格式。
 
 [SPW Lyrics 5.0.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v5.0.0) 增加 LRCLIB、LunaBeat、Unison、酷我和 PetitLyrics，使用录音匹配与歌词质量筛选，移除手动来源排序，默认仅启用四个原有来源。[5.0.1](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v5.0.1) 增加语义差异视图和默认关闭的本地 HTTP/SSE 接口，通过进程内 JMX 分别给出翻译和音译。这些功能涉及用户的匹配习惯和接口兼容性，未随本次 OBS 变更合入。

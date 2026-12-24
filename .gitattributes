@@ -1,0 +1,3 @@
+# Keep the installed OBS companion byte-identical on all build hosts.
+modules/island/obs/*.lua text eol=lf
+modules/island/obs/README.md text eol=lf

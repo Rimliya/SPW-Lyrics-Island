@@ -36,7 +36,7 @@
 
 ## 构建与验证
 
-合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。测试版发送桥编入了 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
+合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。1.12.2 的发送桥编入了 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
 通过 `JAVA_HOME` 指定 JDK 25 即可，无需更改系统默认 Java。
 
 ```powershell
