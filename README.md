@@ -1,5 +1,7 @@
 # SPW Lyrics Island
 
+> 本地功能预览 · 1.12.2-test.1-BASS-GPU。基于以下 1.12.1 正式版，附带 [OBS Spout2 直播背景滤镜和按需输出说明](modules/island/obs/README.md)。普通 Spout2 Capture 默认可直接使用。未发布到正式频道。
+
 SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整合为一个 Salt Player for Windows 插件。你可以在桌面查看逐字歌词，在工作台搜索、校对歌词或用宿主 BASS 打轴，也可以把透明词岛单独输出到 OBS。
 
 <p align="center">
@@ -28,6 +30,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **桌面歌词**　在「灵动词岛」设置页调整外观与显示行为。Windows 玻璃背景支持 GPU 渲染和兼容回退。
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
+- **OBS 直播背景（测试版）**　在 Spout2 设置里导出脚本，可给场景添加液态玻璃或背景模糊。仅使用配套场景滤镜时，可开启按需发送。普通 Spout2 Capture 用户请保持此项关闭。[上游审阅与选入范围](docs/upstream-review-20261225.md)
 
 ## v1.12.1 更新
 

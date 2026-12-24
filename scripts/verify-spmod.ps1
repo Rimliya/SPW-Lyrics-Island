@@ -32,6 +32,11 @@ try {
     }
 
     $preferences = Read-Entry "classes/preference_config.json" | ConvertFrom-Json
+    $demand = @($preferences.configs | ForEach-Object { $_.preferences } |
+        Where-Object { $_.key -eq 'spout_scene_only' })
+    if ($demand.Count -ne 1 -or $demand[0].default_value -isnot [bool] -or $demand[0].default_value) {
+        throw "Spout2 filter-only output must remain opt-in"
+    }
     $configNames = @($preferences.configs | ForEach-Object { $_.config })
     foreach ($required in @("island.json", "spw-lyrics.json", "tag-workbench.json")) {
         if ($configNames -notcontains $required) { throw "Merged preferences are missing $required" }
@@ -80,6 +85,11 @@ try {
         "classes/native/spw-island-engine.dll",
         "classes/native/spw-island-tray.exe",
         "classes/native/spw-spout.dll",
+        "classes/obs/SPW-Spout-Scene.lua",
+        "classes/obs/README.md",
+        "classes/io/github/solitaire/spwisland/host/ObsFilterExport.class",
+        "classes/io/github/solitaire/spwisland/platform/SpoutSceneDemand.class",
+        "classes/io/github/solitaire/spwisland/ui/SpoutIdleCadence.class",
         "classes/native/spw-island-glass.dll",
         "classes/native/compose/skiko-windows-x64.dll",
         "classes/licenses/tag-workbench/LICENSE",

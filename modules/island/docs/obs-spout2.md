@@ -1,15 +1,12 @@
 # OBS 透明词岛（Windows x64）
 
-本地正式版 `1.1.0-GPU`（GPU 分支），基于上游 `v1.1.0`。
-GPU 分支直接复用 Skia GPU 帧并写入原生缓冲区，省去 Java2D 回读。
-保留原版桌面词岛，并新增独立的 Spout2 视频发送器。
-上一版 `0.10.0-spout.1` 基于 `ef6467ec195536619240efdfcb7870ce7270c909`。
+合并版保留桌面词岛并提供独立的 Spout2 发送器。普通透明来源按下文设置。需要直接模糊或折射 OBS 场景时，参阅[直播背景滤镜与按需发送](../obs/README.md)，同一场景只需显示一种词岛。
 
 ## 使用
 
 1. 将 `.spmod` 插件包导入 SPW，启用插件（OBS 输出仅在 Windows 生效）。
 2. **OBS / Spout2 输出** 默认已开启；不需要时在同一设置页关闭即可。
-3. 给需要使用的 OBS 安装 [obs-spout2-plugin 1.12.0](https://github.com/Off-World-Live/obs-spout2-plugin/releases/tag/1.12.0)，然后重启 OBS。
+3. OBS 33 及更高版本推荐安装 [obs-spout2-plugin 1.15.0](https://github.com/Off-World-Live/obs-spout2-plugin/releases/tag/1.15.0)，然后重启 OBS。OBS 32 及更早版本请按官方说明使用兼容版本。
 4. OBS 添加 **Spout2 Capture**，发送器选择 `SPW Lyrics Island`。
 5. 合成模式选择 **Premultiplied Alpha（预乘 Alpha）**。画布空白处透明，无需色度键。
 6. 要验证透明效果，在词岛下方添加一个亮色的「色源」。若词岛外仍显示黑色矩形，检查 Spout2 捕获属性，将「不透明」改为「预乘 Alpha」。
@@ -19,10 +16,11 @@ GPU 分支直接复用 Skia GPU 帧并写入原生缓冲区，省去 Java2D 回�
 ## 输出行为与设置
 
 - 默认开启；默认名称 `SPW Lyrics Island`、30 FPS、1280×512 透明画布。
+- 默认关闭「仅在 OBS 场景滤镜使用时发送」。普通 Spout2 接收软件请保持此项关闭。暂停约 1.5 秒后，静态词岛每秒刷新一次，流光等动态效果保持原有节奏。
 - 词岛保持收起状态并居中；封面、频谱、翻译、逐字动画、颜色和形状沿用原设置。
 - 桌面隐藏、暂停隐藏、全屏隐藏、鼠标避让、拖动及悬停展开不影响 OBS 输出。
-- 暂停保留当前内容，无歌曲显示原版空闲状态；关闭独立 Spout2 开关才能停止输出。
-- 关闭“显示词岛”或按 Ctrl+Shift+D 只隐藏桌面词岛；开启 Spout2 时实时频谱继续采集，OBS 画面不受影响。
+- 暂停保留当前内容，无歌曲显示原版空闲状态。普通模式下可通过独立 Spout2 开关停止输出。按需模式下，滤镜停止渲染约 2 秒后也会停发。
+- 关闭“显示词岛”或按 Ctrl+Shift+D 只隐藏桌面词岛。Spout2 实际发送时仍可显示实时频谱。桌面隐藏且输出停止时，词岛释放频谱采集。
 - 背景播放进度（注水 / 边缘细线）、封面取色、固定宽度、内置苹方默认字体和自定义歌词字体同样作用于 OBS 画面。
 - “重置设置”会同时把 Spout2 设置恢复默认（输出开启、30 FPS）。
 - 可选 30 FPS / 60 FPS，默认 30 FPS；低性能模式约 15 FPS。目标帧率是上限，不保证重负载下达到。
@@ -38,14 +36,14 @@ GPU 分支直接复用 Skia GPU 帧并写入原生缓冲区，省去 Java2D 回�
 
 ## 构建与验证
 
-要求 JDK 21、Visual Studio 2022 C++ Build Tools、Windows SDK、CMake。
-通过 `JAVA_HOME` 指定 JDK 21 即可，无需更改系统默认 Java。
+合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。测试版发送桥编入了 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
+通过 `JAVA_HOME` 指定 JDK 25 即可，无需更改系统默认 Java。
 
 ```powershell
 .\gradlew.bat plugin --no-daemon
-cmake -S native/spout -B build/native-check -A x64 -DSPW_SPOUT_PROBE=ON
-cmake --build build/native-check --config Release
-python src/test/python/native_checks.py
+cmake -S modules/island/native/spout -B modules/island/build/native-check -A x64 -DSPW_SPOUT_PROBE=ON
+cmake --build modules/island/build/native-check --config Release
+python modules/island/src/test/python/native_checks.py
 .\gradlew.bat spoutSoak -PsoakSeconds=660 --no-daemon
 ```
 
@@ -54,7 +52,7 @@ python src/test/python/native_checks.py
 `spoutSoak` 使用合成播放状态，不能替代真实 SPW 回调验收；发送器为 `SPW Spout Verification`。
 运行时每 10 秒向标准输出记录 `[SPW Spout]`：实际绘制 FPS、发送计数、丢弃数、绘制最大值/P95 和上传最大值。
 
-## 合并说明
+## 历史合并说明
 
 - 上游 0.13 / 0.14 新增实验性液态玻璃背景、重复 GPU 适配器处理、强制逐字歌词与统一玻璃窗口。
   本 fork 原样接收这些功能；Spout2 仍使用独立的 Java2D 离屏 `IslandPanel`，与桌面 GPU 绘制互不影响。
@@ -66,7 +64,6 @@ python src/test/python/native_checks.py
 
 ## 实现边界
 
-Java2D 在 Swing 事件线程绘制独立 `IslandPanel`，产生预乘 BGRA8 像素。
-后台线程通过 JNA 调用 `spw-spout.dll` 上传 D3D11 共享纹理；不是全程 GPU 零拷贝。
+默认路径在 Swing 事件线程准备布局和动画快照，发送线程用 Skia 光栅表面直接写入原生预乘 BGRA8 缓冲区，调用 `spw-spout.dll` 上传到 D3D11 共享纹理。Java2D 只用于兼容回退。OBS 端通过显卡共享纹理接收，发送端仍有 CPU 绘制与纹理上传。
 最多三个可复用像素数组和一帧待发送数据，忙时替换旧待发送帧。
 关闭、重配置、退出时均在原生所属线程释放设备与发送器。

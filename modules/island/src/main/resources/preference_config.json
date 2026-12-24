@@ -565,6 +565,20 @@
           "summary": "使用英文、数字或空格；修改后在 OBS 重新选择发送器。"
         },
         {
+            "type": "button",
+            "title": "导出并打开 OBS 滤镜目录",
+            "summary": "可选。将 SPW-Spout-Scene.lua 添加到 OBS 的「工具 → 脚本」，即可在场景中使用液态玻璃、背景模糊和按需发送。保留原有脚本和场景。",
+            "arrow_type": "none",
+            "on_click": "io.github.solitaire.spwisland.host.IslandPlugin.exportObsFilter"
+          },
+          {
+          "type": "switch",
+          "key": "spout_scene_only",
+          "title": "仅在 OBS 场景滤镜使用时发送",
+          "default_value": false,
+          "summary": "仅适用于配套 SPW-Spout-Scene.lua。滤镜停止渲染约 2 秒后暂停输出，恢复时自动连接。普通 Spout2 Capture 和其他接收软件请保持关闭。"
+        },
+        {
           "type": "list",
           "key": "spout_fps",
           "title": "Spout2 帧率",

@@ -228,7 +228,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
 
     private fun tick() {
         tickDesktop()
-        if (!closed) spout?.nextDelayMs()?.let { frameInterval = minOf(frameInterval, it * 1_000_000L) }
+        if (!closed) spout?.intervalFrom(frameClock.started)?.let { frameInterval = minOf(frameInterval, it) }
     }
 
     private fun tickDesktop() {
@@ -271,7 +271,8 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         renderer.suppressInput(!showContent)
         globalPointer?.setEnabled(clickThrough && settings.autoHideOnHover && visible && showContent)
         spectrumCapture.update(settings, snap.playing,
-            if (visible && showContent) surface.hoverPose else IslandHoverMotion.Pose.HIDDEN, now)
+            if (visible && showContent) surface.hoverPose else IslandHoverMotion.Pose.HIDDEN, now,
+            spoutActive = spout?.wantsFrames(settings.spout, now) == true)
         val levels = if (!snap.playing || !settings.showsSpectrum) FloatArray(4)
             else when (performance.spectrumMode) {
                 SpectrumMode.LIVE -> if (spectrumFallback()) SyntheticSpectrum.levels(snap.positionMs) else spectrum()
@@ -541,7 +542,8 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     /** Keep one outstanding frame and avoid adding rendering time to the target interval. */
     private fun scheduleNextFrame() {
         if (closed) return
-        val precise = surface.preciseFrameTiming && Platform.isWindows() && window.isVisible
+        val precise = Platform.isWindows() && if (window.isVisible) surface.preciseFrameTiming
+            else spout?.needsPreciseTiming == true
         val now = System.nanoTime()
         val delay = frameScheduler.schedule(frameClock.started, frameInterval, precise, now)
         frameClock.scheduled(now, frameInterval, precise, delay)

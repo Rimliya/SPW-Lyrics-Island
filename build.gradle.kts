@@ -137,6 +137,7 @@ tasks.processResources {
     dependsOn(mergePreferences)
     doFirst { check(isWindows) { "Build the Windows-only plugin on Windows with the native toolchains installed" } }
     from(mergedPreferenceConfig)
+    from("modules/island/obs") { into("obs"); include("SPW-Spout-Scene.lua", "README.md") }
     from("modules/lyrics/src/main/resources") { include("syllables/en-us.txt.gz") }
     from("modules/island/native/shared-fonts/PingFang.ttc") { into("fonts") }
     from("modules/tag-workbench/src/main/resources/i18n") { into("i18n") }

@@ -44,6 +44,7 @@ class HostSettings(private val manager: ConfigManager, private val changed: () -
     private fun decode(): IslandSettings = IslandSettings(
         spout = SpoutSettings(
             enabled = Platform.isWindows() && config.get<Any>("spout_enabled", true) == true,
+            sceneOnly = config.get<Any>("spout_scene_only", false) == true,
             name = config.get<Any>("spout_name", "SPW Lyrics Island").toString()
                 .filter { it in ' '..'~' }.take(128).trim().ifBlank { "SPW Lyrics Island" },
             fps = if (number("spout_fps", 30, 30, 60) == 30) 30 else 60,

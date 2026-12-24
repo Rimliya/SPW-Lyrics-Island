@@ -19,6 +19,13 @@ fun main() {
         .map { it.asJsonObject }.filter { it.get("config")?.asString == "island.json" }
         .flatMap { it.getAsJsonArray("preferences").map { row -> row.asJsonObject } }
     val queue = island.single { it.get("key")?.asString == "control_playback_queue" }
+    val action = island.single { it.get("on_click")?.asString?.endsWith(".exportObsFilter") == true }
+    val ref = action.get("on_click").asString
+    val method = Class.forName(ref.substringBeforeLast('.'), false, ResourceAnchor::class.java.classLoader)
+        .getMethod(ref.substringAfterLast('.'))
+    check(java.lang.reflect.Modifier.isStatic(method.modifiers) && method.returnType == Void.TYPE)
+    check(resource("/obs/SPW-Spout-Scene.lua").contains("spw_spout_scene_v1"))
+    check(resource("/obs/README.md").contains("SPW-Spout-Scene.lua"))
     check(!queue.get("default_value").asBoolean && !IslandSettings().controlPlaybackQueue)
     val styles = island.single { it.get("key")?.asString == "background_style" }
     val values = styles.getAsJsonArray("entry_values").map { it.asString }

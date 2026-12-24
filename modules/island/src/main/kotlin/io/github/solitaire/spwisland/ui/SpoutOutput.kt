@@ -6,6 +6,7 @@ import io.github.solitaire.spwisland.core.*
 import io.github.solitaire.spwisland.platform.SkikoRuntime
 import io.github.solitaire.spwisland.platform.SpoutSender
 import io.github.solitaire.spwisland.platform.SpoutMetrics
+import io.github.solitaire.spwisland.platform.SpoutSceneDemand
 import io.github.solitaire.spwisland.ui.gpu.IslandGpuFrame
 import io.github.solitaire.spwisland.ui.gpu.IslandGpuScene
 import io.github.solitaire.spwisland.ui.gpu.scoped
@@ -169,9 +170,14 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
     private var session = 0L
     private var metrics: SpoutMetrics? = null
     private var lowPerformance = false
+    private val demand = SpoutSceneDemand(report)
+    private val cadence = SpoutIdleCadence()
+    private var quiet = false
+
+    fun wantsFrames(output: SpoutSettings, now: Long): Boolean = demand.active(output, now)
 
     fun tick(settings: IslandSettings, snapshot: PlaybackSnapshot, levels: FloatArray, now: Long) {
-        val wanted = settings.spout.takeIf { it.enabled }
+        val wanted = settings.spout.takeIf { wantsFrames(it, now) }
         if (wanted != configuration || lowPerformance != settings.lowPerformance) {
             lowPerformance = settings.lowPerformance
             metrics = null
@@ -179,6 +185,8 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
             lastFrame = 0
         }
         if (wanted != configuration) {
+            cadence.reset()
+            quiet = false
             configuration = wanted; failed = false; nextFrame = 0; lastFrame = 0
             sender.configure(wanted)
             if (wanted == null) {
@@ -189,19 +197,31 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
             compatibility = System.getProperty("spw.spout.renderer") == "software"
             painter.reset()
         }
-        if (wanted == null || failed || !sender.ready || now < nextFrame) return
+        if (wanted == null || failed || !sender.ready) return
+        val settled = cadence.settled(settings, snapshot, now)
+        if (settled != quiet) {
+            quiet = settled
+            metrics = null
+            nextFrame = 0
+        }
+        if (now < nextFrame) return
         if (!compatibility && sender.nativeFramesFailed) {
             compatibility = true
             metrics = null
         }
-        val period = if (settings.lowPerformance) 67_000_000L else 1_000_000_000L / wanted.fps
+        val period = when {
+            quiet -> 1_000_000_000L
+            settings.lowPerformance -> 67_000_000L
+            else -> 1_000_000_000L / wanted.fps
+        }
         nextFrame = if (nextFrame == 0L || now - nextFrame >= period) now + period else nextFrame + period
         val dt = if (lastFrame == 0L) period / 1e9 else ((now - lastFrame) / 1e9).coerceIn(0.0, .1)
         lastFrame = now
         val start = System.nanoTime()
         val window = metrics ?: SpoutMetrics(++session, start).also { metrics = it }
         window.poll(start)?.let { stats ->
-            println(stats.format(if (compatibility) "java2d" else "skia", if (lowPerformance) 15 else wanted.fps))
+            val target = if (quiet) 1 else if (lowPerformance) 15 else wanted.fps
+            println(stats.format(if (compatibility) "java2d" else "skia", target))
         }
         window.attempt()
         try {
@@ -215,10 +235,20 @@ internal class SpoutOutput(private val report: (Throwable) -> Unit) : AutoClosea
         }
     }
 
-    fun nextDelayMs(): Int? = if (configuration == null || failed || !sender.ready) null else
-        ((nextFrame - System.nanoTime()) / 1_000_000).toInt().coerceAtLeast(1)
+    // The native scheduler already subtracts time spent preparing the frame. Use the same
+    // starting point, otherwise rounding and subtracting it twice can request an early tick.
+    fun intervalFrom(started: Long): Long? = if (configuration == null || failed || !sender.ready) null else
+        nextSpoutInterval(started, nextFrame, quiet)
+
+    val needsPreciseTiming: Boolean
+        get() = !lowPerformance && !quiet && !failed && configuration != null && sender.ready
+
+    fun nextDelayMs(): Int? {
+        if (configuration == null || failed || !sender.ready) return null
+        return (((intervalFrom(System.nanoTime()) ?: 1L) + 999_999L) / 1_000_000L).toInt()
+    }
 
     override fun close() {
-        sender.close(); painter.close(); presentation?.close(); presentation = null
+        demand.close(); sender.close(); painter.close(); presentation?.close(); presentation = null
     }
 }

@@ -63,6 +63,7 @@ object IslandSettingsDefaults {
         "vertical_anchor" to "free",
         // Spout2 form fields are SPW list/edittext controls, which persist their values as strings.
         "spout_enabled" to defaults.spout.enabled,
+        "spout_scene_only" to defaults.spout.sceneOnly,
         "spout_name" to defaults.spout.name,
         "spout_fps" to defaults.spout.fps.toString(),
         "spout_width" to defaults.spout.width.toString(),

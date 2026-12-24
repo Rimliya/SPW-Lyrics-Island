@@ -10,15 +10,16 @@ internal class WindowSpectrumCapture(private val setEnabled: (Boolean) -> Unit) 
     private var running = false
     private var idleSinceNs: Long? = null
 
-    fun update(settings: IslandSettings, playing: Boolean, pose: IslandHoverMotion.Pose, nowNs: Long) {
-        if ((!settings.enabled && !settings.spout.enabled) || !settings.showsSpectrum ||
+    fun update(settings: IslandSettings, playing: Boolean, pose: IslandHoverMotion.Pose, nowNs: Long,
+               spoutActive: Boolean = settings.spout.enabled) {
+        if ((!settings.enabled && !spoutActive) || !settings.showsSpectrum ||
             settings.performance.spectrumMode != SpectrumMode.LIVE) {
             stop()
             return
         }
 
         // Hover suppression can fully collapse the content without hiding the native peer.
-        if (playing && (settings.spout.enabled || pose.reveal > 0.0)) {
+        if (playing && (spoutActive || pose.reveal > 0.0)) {
             idleSinceNs = null
             if (!running) {
                 setEnabled(true)

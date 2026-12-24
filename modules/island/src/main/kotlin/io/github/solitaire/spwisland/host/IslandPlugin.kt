@@ -68,6 +68,7 @@ open class IslandPlugin(context: PluginContext) : SpwPlugin(context) {
         @JvmStatic @JvmName("installGnomePointer") fun installGnomePointer() { runtime?.installGnomePointer() }
         @JvmStatic @JvmName("openSource") fun openSource() { runtime?.openSource() }
         @JvmStatic @JvmName("openLogs") fun openLogs() { HostDiagnosticActions.openLogs() }
+        @JvmStatic fun exportObsFilter() { ObsFilterExport.open() }
         @JvmStatic @JvmName("exportDiagnostics") fun exportDiagnostics() { HostDiagnosticActions.export() }
     }
 }
