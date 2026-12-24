@@ -10,6 +10,10 @@ add_library(spout_sdk STATIC
   vendor/SpoutFrameCount.cpp vendor/SpoutSenderNames.cpp
   vendor/SpoutSharedMemory.cpp vendor/SpoutUtils.cpp)
 target_include_directories(spout_sdk PUBLIC vendor)
+if(MSVC)
+  # The upstream file uses Windows-1252 quotes and accents in comments.
+  set_source_files_properties(vendor/SpoutCopy.cpp PROPERTIES COMPILE_OPTIONS "/source-charset:.1252")
+endif()
 target_compile_definitions(spout_sdk PUBLIC SPOUT_BUILD_STATIC _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(spout_sdk PUBLIC d3d11 dxgi d3d9 winmm version shlwapi comctl32 opengl32)
 add_library(spw-spout SHARED bridge.cpp)

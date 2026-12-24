@@ -2,7 +2,7 @@
 
 ## Spout2（本地 OBS 输出扩展）
 
-Windows 发送器静态链接 leadedge/Spout2 `2.007.017` 的 DirectX 11 必需源码。
+Windows 发送器静态链接 [leadedge/Spout2 2.007.018](https://github.com/leadedge/Spout2/tree/2.007.018) 的 DirectX 11 必需源码。
 作者 Lynn Jarvis 及各源文件列出的贡献者，采用 BSD-2-Clause；原文见
 `licenses/Spout2-BSD-2-Clause.txt`，源码位置为 `modules/island/native/spout/vendor/`。
 本项目原生桥采用 GPL-3.0-only。
