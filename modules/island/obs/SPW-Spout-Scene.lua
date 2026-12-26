@@ -179,6 +179,27 @@ function filter.get_properties(d)
     return props
 end
 
+-- Source callbacks can run on the UI or destruction thread with OBS's Lua
+-- source lock held. Waiting for the graphics lock there can block a render
+-- that already owns it and is waiting to enter Lua. Retire GPU objects on
+-- the next graphics tick. OBS undefines our source type before script_unload.
+local oldEffects, oldTextures = {}, {}
+local function drain_graphics()
+    if not oldEffects[1] and not oldTextures[1] then return end
+    obs.obs_enter_graphics()
+    for i = #oldEffects, 1, -1 do
+        obs.gs_effect_destroy(oldEffects[i])
+        oldEffects[i] = nil
+    end
+    for i = #oldTextures, 1, -1 do
+        obs.gs_texrender_destroy(oldTextures[i])
+        oldTextures[i] = nil
+    end
+    obs.obs_leave_graphics()
+end
+function script_tick(seconds) drain_graphics() end
+function script_unload() drain_graphics() end
+
 -- Each filter owns its effect and transform. Only the unmodified sender image
 -- and its private capture can be shared across scenes in this script instance.
 local receivers = {}
@@ -186,9 +207,7 @@ local function close_input(r)
     local input = r.input
     r.input = nil
     if r.tex then
-        obs.obs_enter_graphics()
-        obs.gs_texrender_destroy(r.tex)
-        obs.obs_leave_graphics()
+        oldTextures[#oldTextures+1] = r.tex
         r.tex, r.staged = nil, nil
     end
     if input then
@@ -275,7 +294,10 @@ end
 function filter.create(settings, source)
     local d = {source=source, params={}, pair=obs.vec2(), clear=obs.vec4()}
     obs.vec4_set(d.clear,0,0,0,0)
-    obs.obs_enter_graphics()
+    filter.update(d,settings)
+    return d
+end
+local function prepare_effect(d)
     -- A filename caches this in-memory effect until graphics shutdown, even
     -- when gs_effect_destroy is called. Keep its lifetime local to this filter.
     d.fx = obs.gs_effect_create(effectSource,nil,nil)
@@ -284,19 +306,17 @@ function filter.create(settings, source)
             d.params[name] = obs.gs_effect_get_param_by_name(d.fx,name)
         end
     end
-    obs.obs_leave_graphics()
     if not d.fx then
+        d.failed = true
         obs.script_log(obs.LOG_ERROR,"词岛场景滤镜初始化失败，保留原场景。")
-    else
-        filter.update(d,settings)
     end
-    return d
 end
 function filter.destroy(d)
     release_input(d)
-    obs.obs_enter_graphics()
-    if d.fx then obs.gs_effect_destroy(d.fx) end
-    obs.obs_leave_graphics()
+    if d.fx then
+        oldEffects[#oldEffects+1] = d.fx
+        d.fx = nil
+    end
 end
 function filter.get_width(d)
     local t = obs.obs_filter_get_target(d.source)
@@ -335,12 +355,23 @@ local function set_pair(d,param,x,y)
     obs.gs_effect_set_vec2(param,d.pair)
 end
 
+local function skip(source)
+    -- Removal can detach the filter while its last render is pending.
+    -- obs_source_skip_video_filter dereferences the parent in OBS 33.
+    if obs.obs_filter_get_target(source) and obs.obs_filter_get_parent(source) then
+        obs.obs_source_skip_video_filter(source)
+    end
+end
 function filter.video_render(d)
-    local skip = obs.obs_source_skip_video_filter
     local r = d.receiver
-    if not r or not d.fx then return skip(d.source) end
+    if not r or d.failed then return skip(d.source) end
     local w,h = filter.get_width(d),filter.get_height(d)
     if w < 1 or h < 1 then return skip(d.source) end
+    -- OBS already owns the graphics context during video_render.
+    if not d.fx then
+        prepare_effect(d)
+        if not d.fx then return skip(d.source) end
+    end
     r.used = tonumber(win.GetTickCount())
     local input = r.input
     if not input or r.failed then return skip(d.source) end

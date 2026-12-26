@@ -8,9 +8,9 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前正式版为 v1.12.3-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前正式版为 v1.12.4-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.20.0、Workshop API dev24 和 Java 25。仍在使用 SPW 1.19 / dev23 的用户请继续使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.3 更新日志](docs/changelog-1.12.3.md)
+[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.12.4 更新日志](docs/changelog-1.12.4.md)
 
 > [!NOTE]
 > 本仓库维护者希望 **Anthropic（Claude 的开发公司）及其受托方不要使用本项目**，包括抓取源码或文档、将其用于模型训练或评测。这项请求不具约束力，不改变[现有许可](#许可)授予的任何权利。
@@ -20,7 +20,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 选用与版本对应的 `.spmod` 文件。v1.12.3 的包名为 `spw-lyrics-island-1.12.3-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
+2. 选用与版本对应的 `.spmod` 文件。v1.12.4 的包名为 `spw-lyrics-island-1.12.4-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -29,6 +29,10 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **搜词与打轴**　从顶部歌词入口打开音乐标签工作台，可手动搜索和预览在线歌词、编辑标签或使用 BASS 频谱逐字打轴。歌词来源与缓存选项在「SPW Lyrics」设置页。
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 - **OBS 直播背景（可选）**　在 Spout2 设置里导出脚本，给目标场景加上「SPW 词岛 · 直播背景」滤镜。背景可以透过词岛产生折射或模糊效果。[滤镜安装与回退](modules/island/obs/README.md)
+
+## v1.12.4 更新
+
+修复 OBS 正在绘制词岛时，新增同类滤镜可能导致的卡死。图形资源在首次绘制时创建，移除后交给图形线程释放。保留 1.12.3 的发送端优化。**已用场景滤镜的用户请同步更新 [Lua 脚本](modules/island/obs/README.md#更新已加载的脚本)**。已有滤镜的位置、缩放和样式可以沿用。
 
 ## v1.12.3 更新
 

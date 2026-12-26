@@ -4,6 +4,13 @@
 local filter, now = nil, 4294967000
 local opened, released, active, pulses, skipped = 0, 0, 0, 0, 0
 local function noop() end
+local inGraphics, allowGraphics, entries = false, false, 0
+local function drain(last)
+    allowGraphics=true
+    if last then script_unload() else script_tick(1/60) end
+    allowGraphics=false
+    assert(not inGraphics)
+end
 package.loaded.ffi = {cdef=noop, C={
     GetTickCount=function() return now end,
     OpenEventA=function(_,_,lease) return lease end,
@@ -30,13 +37,18 @@ obslua = {
         i.closed=true
         released=released+1
     end,
-    obs_filter_get_target=function(s) return s end,
+    obs_filter_get_target=function(s) if not s.detached then return s end end,
+    obs_filter_get_parent=function(s) if not s.noParent then return s end end,
     obs_source_get_base_width=function() return 1920 end,
     obs_source_get_base_height=function() return 1080 end,
     obs_source_get_width=function(i) assert(not i.closed); return 100 end,
     obs_source_get_height=function() return 100 end,
     obs_source_skip_video_filter=function() skipped=skipped+1 end,
-    obs_enter_graphics=noop, obs_leave_graphics=noop,
+    obs_enter_graphics=function()
+        assert(allowGraphics and not inGraphics, "do not take the graphics lock from source callbacks")
+        inGraphics=true; entries=entries+1
+    end,
+    obs_leave_graphics=function() assert(inGraphics); inGraphics=false end,
     gs_texrender_destroy=noop, gs_effect_destroy=noop,
 }
 dofile("modules/island/obs/SPW-Spout-Scene.lua")
@@ -97,7 +109,10 @@ obslua.obs_source_get_width=function() return 1280 end
 obslua.obs_source_get_height=function() return 512 end
 obslua.gs_texrender_create=function() created=created+1; return {} end
 obslua.gs_texrender_begin=function() return true end
-obslua.gs_texrender_destroy=function() freed=freed+1 end
+obslua.gs_texrender_destroy=function(t)
+    assert(inGraphics and not t.closed)
+    t.closed=true;freed=freed+1
+end
 obslua.gs_texrender_reset, obslua.gs_texrender_end = noop, noop
 obslua.gs_clear, obslua.gs_ortho = noop, noop
 obslua.gs_blend_state_push, obslua.gs_blend_state_pop, obslua.gs_blend_function = noop, noop, noop
@@ -114,8 +129,11 @@ filter.video_render(second)
 assert(created==1 and drawn==2 and freed==0)
 now=now+1100
 filter.video_tick(second,1/60)
+assert(freed==0 and active==0)
+drain()
 assert(freed==1 and active==0)
 filter.destroy(second)
+drain()
 assert(freed==1)
 -- A failed texture allocation must not leave win-spout polling a video source
 -- while we can only pass the scene through. The next activation can retry.
@@ -136,6 +154,8 @@ show(broken)
 filter.video_render(broken)
 assert(active==1 and created==2 and drawn==3)
 filter.destroy(broken)
+assert(active==0 and freed==1)
+drain()
 assert(active==0 and freed==2)
 -- A filename makes libobs cache this in-memory shader until graphics shutdown.
 -- Each instance must own an uncached effect that it can release on removal.
@@ -148,11 +168,55 @@ obslua.gs_effect_create=function(source,filename)
     return {}
 end
 obslua.gs_effect_get_param_by_name=function(_,name) return name end
-obslua.gs_effect_destroy=function(fx) assert(not fx.closed);fx.closed=true;effects=effects-1 end
+obslua.gs_effect_destroy=function(fx) assert(inGraphics and not fx.closed);fx.closed=true;effects=effects-1 end
+drain()
+local initial=entries
+local unused=filter.create({sender="never rendered"},{})
+filter.destroy(unused)
+drain()
+assert(entries==initial and effects==0)
 for i=1,10 do
     local f=filter.create({sender="effect test"},{})
+    assert(effects==0)
+    filter.video_render(f)
     assert(effects==1 and f.params.overlay=="overlay")
     filter.destroy(f)
+    assert(effects==1)
+    drain()
     assert(effects==0 and active==0)
 end
+assert(entries==initial+10)
+-- The last video callback can outlive detachment. Calling the native bypass
+-- with no parent is invalid. A failed compile must not wake the sender.
+local late=filter.create({sender="late"},{detached=true})
+local prior=skipped
+filter.video_render(late)
+assert(skipped==prior and effects==0)
+late.source.detached=false
+late.source.noParent=true
+filter.video_render(late)
+assert(skipped==prior)
+filter.destroy(late)
+drain()
+local old_create=obslua.gs_effect_create
+local attempts=0
+obslua.gs_effect_create=function() attempts=attempts+1;return nil end
+local fail=filter.create({sender="broken"},{})
+show(fail);show(fail)
+assert(attempts==1 and active==0 and skipped==prior+2)
+filter.destroy(fail)
+obslua.gs_effect_create=old_create
+-- Remove the final filters and immediately unload, before another tick.
+local x=filter.create({sender="unload"},{})
+local y=filter.create({sender="unload"},{})
+show(x);show(y);filter.video_render(x)
+assert(effects==2 and active==1)
+filter.destroy(x);filter.destroy(y)
+assert(effects==2 and freed==2 and active==0)
+drain(true)
+assert(effects==0 and freed==3)
+local done=entries
+drain(true);drain()
+assert(entries==done)
 print("PASS shared receiver and texture, expiry, rename, missing plugin, lifetime and clock wrap")
+print("PASS lazy effect, detached filter, deferred GPU cleanup, compile failure and final unload")

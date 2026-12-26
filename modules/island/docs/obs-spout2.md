@@ -36,7 +36,7 @@
 
 ## 构建与验证
 
-合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。1.12.3 的发送桥仍使用 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
+合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。1.12.4 的发送桥仍使用 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
 通过 `JAVA_HOME` 指定 JDK 25 即可，无需更改系统默认 Java。
 
 ```powershell
@@ -65,6 +65,8 @@ python modules/island/src/test/python/native_checks.py
 - 原生桥 `spw-spout.dll` 与接口未变；`0.10.0-spout.1` 中的 `SystemUiFont` 空字体快速路径已被上游同等实现取代，不再单独修改。
 
 ## 实现边界
+
+1.12.4 调整了 OBS 滤镜的资源生命周期。在 OBS 33.0.3 中，创建、销毁与绘制回调均受 [Lua 来源锁](https://github.com/obsproject/obs-studio/blob/33.0.3/shared/obs-scripting/obs-scripting-lua-source.c#L179-L254)保护。添加滤镜时，如果创建线程等待图形锁，而图形线程正在等待[进入绘制回调](https://github.com/obsproject/obs-studio/blob/33.0.3/shared/obs-scripting/obs-scripting-lua-source.c#L422-L443)，两个线程就无法继续。脚本改为在首次绘制中编译着色器，把待销毁的纹理和着色器交给下一次 `script_tick`。OBS 会先[注销来源类型，再调用脚本卸载函数](https://github.com/obsproject/obs-studio/blob/33.0.3/shared/obs-scripting/obs-scripting-lua.c#L1173-L1204)，这时再清理尚未处理的资源。脚本仍按滤镜分别保留着色器参数。
 
 1.12.3 的 Skia 发送路径会记录上下两侧的透明行数。首帧与尺寸变化时完整上传，后续更新上次成功提交与当前词岛占用行的并集。接收端占用纹理而跳过的帧计入丢帧，不改变已提交范围。Java2D 兼容路径始终完整上传。原始 `spw_spout_send` 入口继续可用。详见[性能测试与回归范围](../../../docs/performance-1.12.3.md)。
 
