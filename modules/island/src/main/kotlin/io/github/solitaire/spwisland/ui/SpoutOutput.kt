@@ -13,6 +13,7 @@ import io.github.solitaire.spwisland.ui.gpu.scoped
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import java.awt.AlphaComposite
 import java.awt.image.BufferedImage
@@ -104,30 +105,45 @@ internal class SkiaSpoutPainter : AutoCloseable {
     private val lock = Object()
     private var scene: IslandGpuScene? = null
     private var surface: Surface? = null
-    private var address = 0L
+    private var buffer: Pointer? = null
+    private var previousHover: IslandHoverGeometry.Frame? = null
+    private var padding = 0
     private var width = 0
     private var height = 0
     private var closed = false
 
-    fun paint(target: Pointer, outputWidth: Int, outputHeight: Int, advance: SpoutAdvance) {
-        val targetAddress = Pointer.nativeValue(target)
+    /** Returns the transparent rows at each edge. A closed painter must never submit a stale buffer. */
+    fun paint(target: Pointer, outputWidth: Int, outputHeight: Int, advance: SpoutAdvance): Int? {
         synchronized(lock) {
-            if (closed) return
+            if (closed) return null
             // Skiko must be loaded before the first Skia object exists; the desktop renderer may have done it already.
             val painter = scene ?: newScene()
-            val destination = surfaceFor(targetAddress, outputWidth, outputHeight)
+            val destination = surfaceFor(target, outputWidth, outputHeight)
             val frame = advance.scene
             val canvas = destination.canvas
-            canvas.clear(0)
-            val hover = IslandHoverGeometry.frame(frame.width, frame.height, frame.settings.shape,
-                frame.settings.cornerRoundness, frame.settings.squircle, IslandHoverMotion.Pose.SHOWN)
+            val oldPadding = padding
+            padding = 0 // A failed paint must force a full clear on retry.
+            if (oldPadding == 0) canvas.clear(0) else canvas.scoped {
+                canvas.clipRect(Rect.makeLTRB(0f, oldPadding.toFloat(), outputWidth.toFloat(),
+                    (outputHeight - oldPadding).toFloat()))
+                canvas.clear(0)
+            }
+            val hover = frame.hoverGeometry(previousHover)
+            previousHover = hover
+            val top = ((outputHeight - frame.height * advance.scale) / 2).toFloat()
+            val scale = advance.scale.toFloat()
             canvas.scoped {
-                canvas.translate(((outputWidth - frame.width * advance.scale) / 2).toFloat(),
-                    ((outputHeight - frame.height * advance.scale) / 2).toFloat())
-                canvas.scale(advance.scale.toFloat(), advance.scale.toFloat())
+                canvas.translate(((outputWidth - frame.width * advance.scale) / 2).toFloat(), top)
+                canvas.scale(scale, scale)
                 painter.paint(canvas, frame, hover)
             }
             destination.flush()
+            // The entire scene is clipped to hover.shape. Round outwards and keep two
+            // guard rows for antialiasing. The next clear must erase this frame's extent.
+            val bounds = hover.shape.bounds2D
+            padding = (minOf(top + bounds.minY * scale, outputHeight - top - bounds.maxY * scale)
+                .toInt() - 2).coerceIn(0, (outputHeight - 1) / 2)
+            return padding
         }
     }
 
@@ -136,13 +152,16 @@ internal class SkiaSpoutPainter : AutoCloseable {
         return IslandGpuScene(spout = true).also { scene = it }
     }
 
-    private fun surfaceFor(targetAddress: Long, outputWidth: Int, outputHeight: Int): Surface {
+    private fun surfaceFor(target: Pointer, outputWidth: Int, outputHeight: Int): Surface {
         val existing = surface
-        if (existing != null && address == targetAddress && width == outputWidth && height == outputHeight) return existing
+        // A replacement Memory allocation can reuse the same native address.
+        if (existing != null && buffer === target && width == outputWidth && height == outputHeight) return existing
         existing?.close()
+        surface = null
+        padding = 0
         val created = Surface.makeRasterDirect(ImageInfo(outputWidth, outputHeight, ColorType.BGRA_8888,
-            ColorAlphaType.PREMUL), targetAddress, outputWidth * 4)
-        surface = created; address = targetAddress; width = outputWidth; height = outputHeight
+            ColorAlphaType.PREMUL), Pointer.nativeValue(target), outputWidth * 4)
+        surface = created; buffer = target; width = outputWidth; height = outputHeight
         return created
     }
 
@@ -152,7 +171,7 @@ internal class SkiaSpoutPainter : AutoCloseable {
     private fun release() {
         surface?.close(); surface = null
         scene?.close(); scene = null
-        address = 0L; width = 0; height = 0
+        buffer = null; previousHover = null; padding = 0; width = 0; height = 0
     }
 
     override fun close() = synchronized(lock) { closed = true; release() }

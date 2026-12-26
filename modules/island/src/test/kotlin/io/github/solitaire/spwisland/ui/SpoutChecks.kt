@@ -2,6 +2,7 @@
 package io.github.solitaire.spwisland.ui
 
 import com.sun.jna.Memory
+import com.sun.jna.Pointer
 import io.github.solitaire.spwisland.core.*
 import java.awt.image.BufferedImage
 import io.github.solitaire.spwisland.platform.CoverColorExtractor
@@ -21,6 +22,7 @@ fun main() {
         val line = LyricLine(0, 10000, text, "Transparent lyrics / 日本語 / 한국어",
             text.mapIndexed { index, c -> Word(index * 600L, (index + 1) * 600L, c.toString()) })
         val snap = PlaybackSnapshot(Track("Spout 测试", "本地验收", "test.wav"), line, 3000, true, PlaybackStatus.READY)
+        checkSpoutBands(settings, snap, levels)
 
         val framePanel = IslandPanel(object : PlaybackActions {
             override fun previous() {}
@@ -120,6 +122,7 @@ fun main() {
         check(native(settings, idle).any { it != 0 })
         // 0.11+/0.12 presentation features must reach the independent output as well.
         val timed = snap.copy(metadata = TrackMetadata(durationMs = 12_000, coverRgb = 0xd04060))
+        checkSpoutProgress(settings, timed, levels)
         val plain = native(settings, timed)
         check(!plain.contentEquals(native(settings.copy(backgroundProgress = BackgroundProgressMode.FILL), timed))) {
             "Background progress fill missing from output"
@@ -172,6 +175,58 @@ fun main() {
         println("PASS: desktop independence, alpha, premultiplication, karaoke, resize, notch, low performance, idle, " +
             "background progress, cover colours, fixed width, materials, spectrum layouts, clocks, " +
             "compatibility raster, renderer cleanup")
+    }
+}
+
+/** A reused buffer must equal a freshly cleared one, including the old extent after shrinking. */
+private fun checkSpoutBands(settings: IslandSettings, snapshot: PlaybackSnapshot, levels: FloatArray) {
+    val width = 901
+    val height = 513
+    val bytes = width.toLong() * height * 4
+    val config = settings.copy(spout = settings.spout.copy(width = width, height = height),
+        heightMode = IslandHeightMode.FIXED, fixedWidth = true, karaoke = false)
+    val presentation = SpoutPresentation()
+    val painter = SkiaSpoutPainter()
+    val reference = SkiaSpoutPainter()
+    val buffer = Memory(bytes)
+    val expected = Memory(bytes)
+    try {
+        buffer.setMemory(0L, bytes, 0x55)
+        var minPadding = height
+        var maxPadding = 0
+        for ((i, size) in listOf(150, 58, 90, 52, 138, 64).withIndex()) {
+            val options = config.copy(fixedHeight = size, shape = IslandShape.entries[i % IslandShape.entries.size])
+            val advance = presentation.advance(options, snapshot, levels, 1.0, false)
+            presentation.awaitLyricsPreparation()
+            val pad = checkNotNull(painter.paint(buffer, width, height, advance))
+            minPadding = minOf(minPadding, pad)
+            maxPadding = maxOf(maxPadding, pad)
+            reference.reset()
+            expected.setMemory(0L, bytes, 0x33)
+            check(reference.paint(expected, width, height, advance) == pad)
+            val pixels = buffer.getIntArray(0L, width * height)
+            check(pixels.contentEquals(expected.getIntArray(0L, pixels.size))) { "Stale pixels on resize #$i" }
+            check(pad > 0 && pixels.any { it != 0 })
+            check((0 until width * pad).all { pixels[it] == 0 && pixels[pixels.lastIndex - it] == 0 })
+            if (i == 1) {
+                // A fresh sender allocation can reuse the old address without preserving its pixels.
+                val replacement = Pointer(Pointer.nativeValue(buffer))
+                buffer.setMemory(0L, bytes, 0x55)
+                check(painter.paint(replacement, width, height, advance) == pad)
+                check(buffer.getIntArray(0L, pixels.size).contentEquals(pixels))
+            }
+            if (i == 3) {
+                painter.reset()
+                buffer.setMemory(0L, bytes, 0x55)
+            }
+        }
+        check(maxPadding > minPadding + 20)
+        painter.close()
+        val stale = presentation.advance(config, snapshot, levels, 1.0, false)
+        check(painter.paint(buffer, width, height, stale) == null)
+    } finally {
+        painter.close(); reference.close(); presentation.close()
+        buffer.close(); expected.close()
     }
 }
 

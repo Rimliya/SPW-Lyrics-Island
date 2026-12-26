@@ -73,6 +73,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
     } else null
     private val renderer = IslandGpuRenderer(window, surface, report)
     private val activeLyrics = ActiveLyrics()
+    private val silentBands = FloatArray(4)
     private val hoverVisibility = IslandHoverVisibility()
     private val expandedMotion = IslandExpandedMotion()
     private val native = WindowsOverlay()
@@ -228,7 +229,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
 
     private fun tick() {
         tickDesktop()
-        if (!closed) spout?.intervalFrom(frameClock.started)?.let { frameInterval = minOf(frameInterval, it) }
+        if (!closed) spout?.intervalFrom(frameClock.started)?.let {
+            frameInterval = frameClock.intervalWithSpout(frameInterval, it)
+        }
     }
 
     private fun tickDesktop() {
@@ -270,10 +273,11 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         }
         renderer.suppressInput(!showContent)
         globalPointer?.setEnabled(clickThrough && settings.autoHideOnHover && visible && showContent)
+        val spoutActive = spout?.wantsFrames(settings.spout, now) == true
         spectrumCapture.update(settings, snap.playing,
             if (visible && showContent) surface.hoverPose else IslandHoverMotion.Pose.HIDDEN, now,
-            spoutActive = spout?.wantsFrames(settings.spout, now) == true)
-        val levels = if (!snap.playing || !settings.showsSpectrum) FloatArray(4)
+            spoutActive = spoutActive)
+        val levels = if (!snap.playing || !settings.showsSpectrum || (!visible && !spoutActive)) silentBands
             else when (performance.spectrumMode) {
                 SpectrumMode.LIVE -> if (spectrumFallback()) SyntheticSpectrum.levels(snap.positionMs) else spectrum()
                 SpectrumMode.SYNTHETIC -> SyntheticSpectrum.levels(snap.positionMs)
@@ -316,19 +320,21 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
 
         panel.updateSpectrum(levels, dt)
 
-        val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+        val environment = GraphicsEnvironment.getLocalGraphicsEnvironment()
+        val devices = if (dragTopLeft != null || settings.screen.isNotEmpty()) environment.screenDevices else null
         val draggedScreen = dragTopLeft?.let { point ->
             val center = Point(point.x + width.roundToInt() / 2, point.y + height.roundToInt() / 2)
-            devices.find { it.defaultConfiguration.bounds.contains(center) }
+            devices?.find { it.defaultConfiguration.bounds.contains(center) }
         }
-        val device = draggedScreen ?: devices.find { it.iDstring == settings.screen } ?:
-            GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+        val device = draggedScreen ?: devices?.find { it.iDstring == settings.screen } ?: environment.defaultScreenDevice
         val screen = IslandPlacement.workArea(device.defaultConfiguration)
-        val mouse = if (globalPointer != null) {
-            if (clickThrough && settings.autoHideOnHover) globalPointer.location() else null
+        val autoHide = clickThrough && settings.autoHideOnHover
+        val mouse = when {
+            globalPointer != null -> if (autoHide) globalPointer.location() else null
+            clickThrough && !autoHide -> null
+            else -> IslandLog.attempt("IslandWindow", "tick.attempt3") { MouseInfo.getPointerInfo()?.location }.getOrNull()
         }
-            else IslandLog.attempt("IslandWindow", "tick.attempt3") { MouseInfo.getPointerInfo()?.location }.getOrNull()
-        if (showContent && hoverVisibility.canIdle(clickThrough && settings.autoHideOnHover, mouse)) {
+        if (showContent && hoverVisibility.canIdle(autoHide, mouse)) {
             // OBS was serviced before the visibility check. Keep polling for pointer exit.
             frameInterval = performance.hiddenPointerIntervalNs
             return
@@ -377,12 +383,13 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         panel.anchor = placementAnchor
         val main = IslandPlacement.bounds(screen, position.first,
             currentWidth, currentHeight, placementAnchor)
-        val hoverRegion = java.awt.geom.AffineTransform.getTranslateInstance(
+        // update() only consumes the screen-space contour while hover suppression can activate.
+        val hoverRegion = if (autoHide && mouse != null) java.awt.geom.AffineTransform.getTranslateInstance(
             main.x.toDouble(), main.y.toDouble()
         ).createTransformedShape(IslandGeometry.silhouette(main.width, main.height, settings.shape,
-            settings.cornerRoundness, settings.squircle))
+            settings.cornerRoundness, settings.squircle)) else main
         surface.hoverPose = hoverVisibility.update(
-            clickThrough && settings.autoHideOnHover, mouse, hoverRegion, dt,
+            autoHide, mouse, hoverRegion, dt,
             !performance.animateLayout, settings.notch, show = showContent)
         val controls = ControlIsland.place(screen, main, placementAnchor.vertical, settings.maxWidth,
             expansion * surface.hoverPose.reveal.coerceIn(0.0, 1.0), queueReveal)

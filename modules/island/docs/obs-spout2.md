@@ -36,7 +36,7 @@
 
 ## 构建与验证
 
-合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。1.12.2 的发送桥编入了 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
+合并版使用 JDK 25、Visual Studio C++ Build Tools、Windows SDK 和 CMake。1.12.3 的发送桥仍使用 [Spout2 SDK 2.007.018](https://github.com/leadedge/Spout2/releases/tag/2.007.018)。
 通过 `JAVA_HOME` 指定 JDK 25 即可，无需更改系统默认 Java。
 
 ```powershell
@@ -44,13 +44,15 @@
 cmake -S modules/island/native/spout -B modules/island/build/native-check -A x64 -DSPW_SPOUT_PROBE=ON
 cmake --build modules/island/build/native-check --config Release
 python modules/island/src/test/python/native_checks.py
+.\gradlew.bat spoutBenchmark -PbenchCanvas=1280x512 -PbenchHz=60 --no-daemon
 .\gradlew.bat spoutSoak -PsoakSeconds=660 --no-daemon
 ```
 
 输出在 `build/distributions`。源码包包含原生桥、固定版本 SDK 必需源码及许可。
-`spoutChecks` 检查真实离屏绘制；`native_checks.py` 逐像素检查真实共享纹理。
+`spoutChecks` 检查离屏绘制，`native_checks.py` 逐像素检查真实共享纹理。系统已安装 LuaJIT 2.1 时，可以在仓库根目录运行 `luajit modules/island/src/test/lua/scene_receivers.lua` 单独检查接收器的复用、释放和异常处理。
+`spoutBenchmark` 使用合成文字、隐藏桌面词岛和真实发送线程，默认运行 32 秒。`benchHz` 设置模拟的桌面调度上限，`benchCanvas` 设置输出尺寸。计时结果见 [1.12.3 性能测试](../../../docs/performance-1.12.3.md)。
 `spoutSoak` 使用合成播放状态，不能替代真实 SPW 回调验收；发送器为 `SPW Spout Verification`。
-运行时每 10 秒向标准输出记录 `[SPW Spout]`：实际绘制 FPS、发送计数、丢弃数、绘制最大值/P95 和上传最大值。
+发送过程中每 10 秒向标准输出记录 `[SPW Spout]`，包含成功提交的 FPS、发送计数、丢弃数、准备、排队、绘制和上传耗时。
 
 ## 历史合并说明
 
@@ -63,6 +65,8 @@ python modules/island/src/test/python/native_checks.py
 - 原生桥 `spw-spout.dll` 与接口未变；`0.10.0-spout.1` 中的 `SystemUiFont` 空字体快速路径已被上游同等实现取代，不再单独修改。
 
 ## 实现边界
+
+1.12.3 的 Skia 发送路径会记录上下两侧的透明行数。首帧与尺寸变化时完整上传，后续更新上次成功提交与当前词岛占用行的并集。接收端占用纹理而跳过的帧计入丢帧，不改变已提交范围。Java2D 兼容路径始终完整上传。原始 `spw_spout_send` 入口继续可用。详见[性能测试与回归范围](../../../docs/performance-1.12.3.md)。
 
 默认路径在 Swing 事件线程准备布局和动画快照，发送线程用 Skia 光栅表面直接写入原生预乘 BGRA8 缓冲区，调用 `spw-spout.dll` 上传到 D3D11 共享纹理。Java2D 只用于兼容回退。OBS 端通过显卡共享纹理接收，发送端仍有 CPU 绘制与纹理上传。
 最多三个可复用像素数组和一帧待发送数据，忙时替换旧待发送帧。

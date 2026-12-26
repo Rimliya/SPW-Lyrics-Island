@@ -13,6 +13,24 @@ class SpoutSceneTest {
     private val base = IslandSettings()
     private val still = PlaybackSnapshot(Track("Test", "Artist", ""), null, 1200L, false, PlaybackStatus.READY)
 
+    @Test fun spoutCannotScheduleASecondWakeBeforeTheDesktopCanDeliver() {
+        val clock = IslandFrameClock()
+        val frame = 16_666_666L
+        val hidden = 200_000_000L
+        assertNull(clock.earlyDeliveryDelay(0L, frame))
+        assertEquals(frame, clock.intervalWithSpout(hidden, frame - 230_000L))
+        assertEquals(frame, clock.intervalWithSpout(frame, 2 * frame))
+        assertEquals(2 * frame, clock.intervalWithSpout(hidden, 2 * frame))
+        clock.scheduled(1_000_000L, frame, true, frame - 1_000_000L)
+        val retry = assertNotNull(clock.earlyDeliveryDelay(frame - 400_000L, frame))
+        assertEquals(400_000L, clock.intervalWithSpout(retry, 100_000L))
+        assertNull(clock.earlyDeliveryDelay(frame, frame))
+        // A change to 120 Hz must immediately allow the shorter interval.
+        assertNull(clock.earlyDeliveryDelay(frame + frame / 2, frame / 2))
+        assertEquals(frame / 2, clock.intervalWithSpout(hidden, frame / 2 - 1))
+        assertEquals(frame, clock.intervalWithSpout(hidden, frame))
+    }
+
     @Test fun nativeDeadlineKeepsSubMillisecondPrecisionAndRespectsDesktopCap() {
         assertEquals(16_666_666L, nextSpoutInterval(100_000_000L, 116_666_666L, false))
         assertEquals(133_333L, nextSpoutInterval(16_533_333L, 16_666_666L, false))

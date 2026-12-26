@@ -74,17 +74,25 @@ internal class IslandGpuBackground(private val resources: IslandGpuResources,
             else frame.settings.opacity * 255 / 100
         val background = if (frame.nativeBlur) Color.BLACK else palette.background
         val base = background.rgb and 0xffffff
-        if (!materialDrawn) {
-            if (frame.settings.backgroundStyle == IslandBackgroundStyle.CLASSIC)
-                classic(canvas, frame, palette, path, alpha, replace)
-            else canvas.drawPath(path, resources.fill(base or (alpha shl 24),
-                blend = if (replace) BlendMode.SRC else BlendMode.SRC_OVER))
-        }
         val showProgress = progress > 0 && frame.snapshot.track != null && frame.snapshot.status != PlaybackStatus.IDLE &&
             frame.settings.performance.renderBackgroundProgress && frame.progressOpacity > 0
+        val fill = showProgress && !materialDrawn && frame.progressMode == BackgroundProgressMode.FILL
+        if (!materialDrawn) {
+            if (frame.settings.backgroundStyle == IslandBackgroundStyle.CLASSIC) {
+                val covered = if (spout && fill && progress >= .30 && frame.controlIsland == null &&
+                    frame.settings.backgroundMaterial == BackgroundMaterial.FLOWING_LIGHT)
+                    coveredInterior(canvas, shape, progress) else null
+                if (covered == null) classic(canvas, frame, palette, path, alpha, replace)
+                else canvas.scoped {
+                    canvas.clipRect(covered, ClipMode.DIFFERENCE, false)
+                    classic(canvas, frame, palette, path, alpha, replace)
+                }
+            } else canvas.drawPath(path, resources.fill(base or (alpha shl 24),
+                blend = if (replace) BlendMode.SRC else BlendMode.SRC_OVER))
+        }
         val main = shape.maskKey
         val left = frame.controlIsland?.main?.x ?: 0
-        if (showProgress && !materialDrawn && frame.progressMode == BackgroundProgressMode.FILL) canvas.scoped {
+        if (fill) canvas.scoped {
             canvas.clipRect(Rect.makeXYWH(left.toFloat(), (frame.controlIsland?.main?.y ?: 0).toFloat(),
                 (main.width * progress).toFloat(), main.height.toFloat()), ClipMode.INTERSECT, true)
             val color = palette.progressFill(alpha, frame.progressOpacity, background)
@@ -102,6 +110,29 @@ internal class IslandGpuBackground(private val resources: IslandGpuResources,
             edge(canvas, start, end, start + (end - start) * progress.toFloat(), y.toFloat(), palette.lyric.rgb,
                 (palette.lyric.alpha * frame.progressOpacity).roundToInt())
         }
+    }
+
+    /**
+     * SRC replaces the tint underneath the progress fill, including its alpha. Skip the
+     * overlapping light circles only where both the silhouette and fill have full coverage.
+     * Keep the rounded sides and an antialiasing margin around every edge.
+     */
+    private fun coveredInterior(canvas: Canvas, shape: IslandHoverGeometry.Frame, progress: Double): Rect? {
+        val key = shape.maskKey
+        // A rectangular clip can use Skia's integer fast path. Subtracting a hole
+        // changes its blend rounding even outside the hole. Keep that path intact.
+        if (key.shape.roundness(key.roundness) == 0) return null
+        val scale = canvas.localToDeviceAsMatrix33.mat[0] // Spout uses a uniform, axis-aligned scale.
+        if (scale < .5f) return null
+        val width = key.width
+        val height = key.height
+        val margin = 1f + 3f / scale
+        val left = height * .5f + margin
+        val right = minOf(width - left, (width * progress).toFloat() - margin)
+        if (right <= left || height <= 2 * margin) return null
+        if (!shape.shape.contains((left - margin).toDouble(), margin * .5,
+                (right - left + 2 * margin).toDouble(), (height - margin).toDouble())) return null
+        return Rect.makeLTRB(left, margin, right, height - margin)
     }
 
     override fun close() {

@@ -54,17 +54,30 @@ class IslandLyricsLayout private constructor(snapshot: PlaybackSnapshot, private
         private val activeLyrics = ActiveLyrics()
         private data class Key(val lines: List<LyricLine>, val title: String?, val wordTiming: Boolean,
                                val settings: IslandSettings)
-        private val cache = object : LinkedHashMap<Key, IslandLyricsLayout>(16, .75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, IslandLyricsLayout>) = size > 24
+        private class LayoutEntry(val key: Key, val layout: IslandLyricsLayout)
+        @Volatile private var recent: LayoutEntry? = null
+        private val cache = object : LinkedHashMap<Key, LayoutEntry>(16, .75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, LayoutEntry>) = size > 24
         }
 
         fun forSnapshot(snapshot: PlaybackSnapshot, settings: IslandSettings,
                         lines: List<LyricLine> = activeLyrics.select(snapshot, settings.experimentalMultiLine)): IslandLyricsLayout {
-            val key = Key(lines, snapshot.track?.title, snapshot.usesWordTiming, settings)
-            synchronized(cache) { cache[key]?.let { return it } }
+            // The preparation worker also uses this cache. Publish the key and measured layout
+            // together, so steady frames need neither the LRU lock nor a hash of every timed word.
+            val line = snapshot.line
+            val selected = if (lines.isEmpty() && line != null) listOf(line) else lines
+            val title = snapshot.track?.title
+            val timing = snapshot.usesWordTiming
+            recent?.let { hit ->
+                val key = hit.key
+                if (key.lines == selected && key.title == title && key.wordTiming == timing && key.settings == settings)
+                    return hit.layout
+            }
+            val key = Key(selected, title, timing, settings)
+            synchronized(cache) { cache[key]?.let { recent = it; return it.layout } }
             // Cold font measurement also runs on the preparation worker; never hold the cache lock for it.
-            val measured = IslandLyricsLayout(snapshot, settings, lines)
-            return synchronized(cache) { cache.getOrPut(key) { measured } }
+            val measured = IslandLyricsLayout(snapshot, settings, selected)
+            return synchronized(cache) { cache.getOrPut(key) { LayoutEntry(key, measured) }.also { recent = it }.layout }
         }
     }
 }

@@ -39,7 +39,7 @@ local function lease_name(sender)
 end
 
 local function notify(d)
-    local now = tonumber(win.GetTickCount())
+    local now = d.used
     if d.pulse and (now - d.pulse) % 4294967296 < 250 then return end
     d.pulse = now
     local event = win.OpenEventA(2, 0, d.lease)
@@ -179,34 +179,88 @@ function filter.get_properties(d)
     return props
 end
 
+-- Each filter owns its effect and transform. Only the unmodified sender image
+-- and its private capture can be shared across scenes in this script instance.
+local receivers = {}
+local function close_input(r)
+    local input = r.input
+    r.input = nil
+    if r.tex then
+        obs.obs_enter_graphics()
+        obs.gs_texrender_destroy(r.tex)
+        obs.obs_leave_graphics()
+        r.tex, r.staged = nil, nil
+    end
+    if input then
+        obs.obs_source_dec_showing(input)
+        obs.obs_source_release(input)
+    end
+end
 local function release_input(d)
-    if d.input then
-        obs.obs_source_dec_showing(d.input)
-        obs.obs_source_release(d.input)
-        d.input = nil
+    local r = d.receiver
+    d.receiver = nil
+    if not r then return end
+    r.users = r.users - 1
+    if r.users == 0 then
+        receivers[r.sender] = nil
+        close_input(r)
     end
 end
 local function receive(d, sender)
-    if d.sender == sender and d.input then return end
+    if d.receiver and d.receiver.sender == sender then return end
     release_input(d)
-    d.sender, d.pulse = sender, nil
     -- Never use the plugin's automatic "first available" fallback.
     if #sender == 0 or #sender > 128 or sender:find("[^ -~]") or sender == "usefirstavailablesender" then
         obs.script_log(obs.LOG_WARNING,"请输入明确的 Spout2 发送器名称（1–128 个可打印 ASCII 字符）。")
         return
     end
-    local cfg = obs.obs_data_create()
-    obs.obs_data_set_string(cfg,"spoutsenders",sender)
-    obs.obs_data_set_int(cfg,"compositemode",4)
-    obs.obs_data_set_int(cfg,"tickspeedlimit",200)
-    d.input = obs.obs_source_create_private("spout_capture","SPW / "..sender,cfg)
-    obs.obs_data_release(cfg)
-    if not d.input then
+    local r = receivers[sender]
+    if not r then
+        r = {sender=sender, lease=lease_name(sender), users=0}
+        receivers[sender] = r
+    end
+    r.users = r.users + 1
+    d.receiver = r
+end
+local function open_input(r)
+    -- OBS may return a non-nil placeholder for an unregistered source type.
+    -- Never wake the on-demand sender unless this instance can receive video.
+    if bit.band(obs.obs_get_source_output_flags("spout_capture"), obs.OBS_SOURCE_VIDEO) == 0 then
+        r.failed = true
         obs.script_log(obs.LOG_WARNING,"找不到 Spout2 Capture 接收插件。")
         return
     end
-    d.lease = lease_name(sender)
-    obs.obs_source_inc_showing(d.input)
+    local cfg = obs.obs_data_create()
+    obs.obs_data_set_string(cfg,"spoutsenders",r.sender)
+    obs.obs_data_set_int(cfg,"compositemode",4)
+    obs.obs_data_set_int(cfg,"tickspeedlimit",200)
+    r.input = obs.obs_source_create_private("spout_capture","SPW / "..r.sender,cfg)
+    obs.obs_data_release(cfg)
+    if not r.input then
+        r.failed = true
+        obs.script_log(obs.LOG_WARNING,"无法创建 Spout2 Capture 接收器。")
+        return
+    end
+    obs.obs_source_inc_showing(r.input)
+end
+-- win-spout 1.15 receives on every video tick, even for hidden sources.
+-- Connect after the first actual render. Drop an unused capture before the
+-- sender's 1.8 s timeout, allowing a quick cut back without reconnecting.
+function filter.video_tick(d, seconds)
+    local r = d.receiver
+    if not r or not r.used then return end
+    -- OBS ticks all sources before drawing any mix. Never cache the background scene.
+    r.staged = false
+    if (tonumber(win.GetTickCount()) - r.used) % 4294967296 >= 1000 then
+        r.used, r.pulse, r.failed = nil, nil, nil
+        close_input(r)
+    elseif r.failed and r.input then
+        -- Allocation failed during render. Release outside the draw call so an
+        -- unusable filter cannot keep a private Spout capture polling every tick.
+        close_input(r)
+    elseif not r.input and not r.failed then
+        open_input(r)
+    end
 end
 function filter.update(d, s)
     local function value(key, low, high)
@@ -222,15 +276,16 @@ function filter.create(settings, source)
     local d = {source=source, params={}, pair=obs.vec2(), clear=obs.vec4()}
     obs.vec4_set(d.clear,0,0,0,0)
     obs.obs_enter_graphics()
-    d.fx = obs.gs_effect_create(effectSource,"spw-spout-scene.effect",nil)
+    -- A filename caches this in-memory effect until graphics shutdown, even
+    -- when gs_effect_destroy is called. Keep its lifetime local to this filter.
+    d.fx = obs.gs_effect_create(effectSource,nil,nil)
     if d.fx then
-        d.tex = obs.gs_texrender_create(obs.GS_RGBA,obs.GS_ZS_NONE)
         for _,name in ipairs({"overlay","center","span","texel","radius","bend","lift","style"}) do
             d.params[name] = obs.gs_effect_get_param_by_name(d.fx,name)
         end
     end
     obs.obs_leave_graphics()
-    if not d.fx or not d.tex then
+    if not d.fx then
         obs.script_log(obs.LOG_ERROR,"词岛场景滤镜初始化失败，保留原场景。")
     else
         filter.update(d,settings)
@@ -240,7 +295,6 @@ end
 function filter.destroy(d)
     release_input(d)
     obs.obs_enter_graphics()
-    if d.tex then obs.gs_texrender_destroy(d.tex) end
     if d.fx then obs.gs_effect_destroy(d.fx) end
     obs.obs_leave_graphics()
 end
@@ -253,16 +307,27 @@ function filter.get_height(d)
     return t and obs.obs_source_get_base_height(t) or 0
 end
 
-local function stage(d, w, h)
-    obs.gs_texrender_reset(d.tex)
-    if not obs.gs_texrender_begin(d.tex,w,h) then return false end
+local function stage(d, r, w, h)
+    if r.staged and r.width == w and r.height == h then return true end
+    if not r.tex then
+        r.tex = obs.gs_texrender_create(obs.GS_RGBA,obs.GS_ZS_NONE)
+        if not r.tex then
+            r.failed = true
+            obs.script_log(obs.LOG_ERROR,"无法创建词岛纹理，保留原场景。")
+            return false
+        end
+    end
+    r.staged = false
+    obs.gs_texrender_reset(r.tex)
+    if not obs.gs_texrender_begin(r.tex,w,h) then return false end
     obs.gs_clear(obs.GS_CLEAR_COLOR,d.clear,1.0,0)
     obs.gs_ortho(0,w,0,h,-100,100)
     obs.gs_blend_state_push()
     obs.gs_blend_function(obs.GS_BLEND_ONE,obs.GS_BLEND_INVSRCALPHA)
-    obs.obs_source_video_render(d.input)
+    obs.obs_source_video_render(r.input)
     obs.gs_blend_state_pop()
-    obs.gs_texrender_end(d.tex)
+    obs.gs_texrender_end(r.tex)
+    r.width, r.height, r.staged = w, h, true
     return true
 end
 local function set_pair(d,param,x,y)
@@ -272,13 +337,17 @@ end
 
 function filter.video_render(d)
     local skip = obs.obs_source_skip_video_filter
-    if not d.input or not d.fx or not d.tex then return skip(d.source) end
+    local r = d.receiver
+    if not r or not d.fx then return skip(d.source) end
     local w,h = filter.get_width(d),filter.get_height(d)
     if w < 1 or h < 1 then return skip(d.source) end
-    notify(d)
-    local tw,th = obs.obs_source_get_width(d.input),obs.obs_source_get_height(d.input)
+    r.used = tonumber(win.GetTickCount())
+    local input = r.input
+    if not input or r.failed then return skip(d.source) end
+    notify(r)
+    local tw,th = obs.obs_source_get_width(input),obs.obs_source_get_height(input)
     -- Until connected, win-spout reports a 100x100 placeholder.
-    if tw < 320 or th < 128 or tw > 3840 or th > 2160 or not stage(d,tw,th) then
+    if tw < 320 or th < 128 or tw > 3840 or th > 2160 or not stage(d,r,tw,th) then
         return skip(d.source)
     end
     if not obs.obs_source_process_filter_begin(d.source,obs.GS_RGBA,obs.OBS_NO_DIRECT_RENDERING) then return end
@@ -292,7 +361,7 @@ function filter.video_render(d)
     obs.gs_effect_set_float(params.radius,d.radius)
     obs.gs_effect_set_float(params.bend,d.bend)
     obs.gs_effect_set_float(params.lift,d.lift)
-    obs.gs_effect_set_texture(params.overlay,obs.gs_texrender_get_texture(d.tex))
+    obs.gs_effect_set_texture(params.overlay,obs.gs_texrender_get_texture(r.tex))
     obs.gs_blend_state_push()
     obs.gs_blend_function(obs.GS_BLEND_ONE,obs.GS_BLEND_INVSRCALPHA)
     obs.obs_source_process_filter_end(d.source,d.fx,w,h)

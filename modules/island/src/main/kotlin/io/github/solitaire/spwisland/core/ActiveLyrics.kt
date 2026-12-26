@@ -26,19 +26,26 @@ class ActiveLyrics {
 
     private class Selection(val index: TimeIndex, val fromMs: Long, val nextChange: Long, val lines: List<LyricLine>)
     @Volatile private var cached: Selection? = null
+    @Volatile private var single: List<LyricLine> = emptyList()
+
+    private fun singleLine(line: LyricLine?): List<LyricLine> {
+        val previous = single
+        if (previous.firstOrNull() === line) return previous
+        return listOfNotNull(line).also { single = it }
+    }
 
     private external fun lookup(buffer: LongBuffer, count: Int, position: Long, prepare: Boolean): LongArray?
 
     fun select(snapshot: PlaybackSnapshot, experimental: Boolean): List<LyricLine> {
         val lines = snapshot.lyrics
         if (!experimental || lines.isEmpty()) {
-            cached = null
-            return listOfNotNull(snapshot.line)
+            if (cached != null) cached = null
+            return singleLine(snapshot.line)
         }
         val position = snapshot.reachedLyricPositionMs
         val previous = cached?.takeIf { it.index.source === lines }
         if (previous != null && position >= previous.fromMs && position < previous.nextChange) {
-            return previous.lines.ifEmpty { listOfNotNull(snapshot.line) }
+            return previous.lines.ifEmpty { singleLine(snapshot.line) }
         }
         WindowsEngine.ensureLoaded()
         val index = previous?.index ?: TimeIndex(lines)
@@ -46,6 +53,6 @@ class ActiveLyrics {
             else checkNotNull(lookup(index.data, index.count, position, previous == null)) { "Invalid lyric index" }
         val selected = List(result.size - 1) { lines[result[it + 1].toInt()] }
         cached = Selection(index, position, result[0], selected)
-        return selected.ifEmpty { listOfNotNull(snapshot.line) }
+        return selected.ifEmpty { singleLine(snapshot.line) }
     }
 }

@@ -15,7 +15,7 @@ import javax.swing.SwingUtilities
 /** A queued frame: reusable BGRA pixels, or a renderer that paints straight into the native buffer. */
 internal sealed class SpoutFramePayload {
     class Pixels(val data: IntArray) : SpoutFramePayload()
-    class Native(val paint: (Pointer, Int, Int) -> Unit) : SpoutFramePayload()
+    class Native(val paint: (Pointer, Int, Int) -> Int?) : SpoutFramePayload()
 }
 
 /** One native owner thread; one pending frame and at most three reusable pixel arrays. */
@@ -73,7 +73,7 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
     }
 
     /** Latest-frame-wins hand-off of a frame that paints itself into the native buffer on the sender thread. */
-    fun offerNative(metrics: SpoutMetrics? = null, started: Long = System.nanoTime(), paint: (Pointer, Int, Int) -> Unit) {
+    fun offerNative(metrics: SpoutMetrics? = null, started: Long = System.nanoTime(), paint: (Pointer, Int, Int) -> Int?) {
         synchronized(lock) {
             if (!ready) { metrics?.drop(); return }
             pending?.let(::drop)
@@ -118,26 +118,33 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
                     }
                     if (frame != null && settings != null && handle != null && frame.generation == version) {
                         val paintStart = System.nanoTime()
-                        val painted = when (val payload = frame.payload) {
+                        val padding = when (val payload = frame.payload) {
                             is SpoutFramePayload.Pixels -> {
-                                memory!!.write(0, payload.data, 0, payload.data.size); true
+                                memory!!.write(0, payload.data, 0, payload.data.size); 0
                             }
                             is SpoutFramePayload.Native -> try {
-                                payload.paint(memory!!, settings.width, settings.height); true
+                                payload.paint(memory!!, settings.width, settings.height)
                             } catch (error: Throwable) {
                                 frame.metrics?.error()
                                 synchronized(lock) { if (generation == version) nativeFramesFailed = true }
                                 SwingUtilities.invokeLater { if (!synchronized(lock) { closed }) report(error) }
-                                false
+                                null
                             }
                         }
-                        if (painted) {
+                        if (padding != null) {
                             val uploadStart = System.nanoTime()
-                            check(api!!.spw_spout_send(handle, memory!!, settings.width, settings.height) == 1) {
-                                "Spout2 发送失败：${api.spw_spout_error()}。请重新开关输出。"
+                            when (api!!.spw_spout_send_band(handle, memory!!, settings.width, settings.height, padding)) {
+                                1 -> {
+                                    frame.metrics?.sent(frame.started, frame.queued, paintStart, uploadStart, System.nanoTime())
+                                    sentFrames++
+                                }
+                                2 -> synchronized(lock) {
+                                    // Receiver held the shared texture. No new frame was published.
+                                    droppedFrames++
+                                    frame.metrics?.drop()
+                                }
+                                else -> error("Spout2 发送失败：${api.spw_spout_error()}。请重新开关输出。")
                             }
-                            frame.metrics?.sent(frame.started, frame.queued, paintStart, uploadStart, System.nanoTime())
-                            sentFrames++
                         }
                     }
                 } catch (error: Throwable) {
@@ -170,7 +177,7 @@ internal class SpoutSender(private val report: (Throwable) -> Unit) : AutoClosea
 
     private interface Bridge : Library {
         fun spw_spout_create(name: String, adapter: Int): Pointer?
-        fun spw_spout_send(handle: Pointer, pixels: Pointer, width: Int, height: Int): Int
+        fun spw_spout_send_band(handle: Pointer, pixels: Pointer, width: Int, height: Int, padding: Int): Int
         fun spw_spout_destroy(handle: Pointer)
         fun spw_spout_error(): String
         fun spw_spout_name(handle: Pointer): String

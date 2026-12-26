@@ -209,6 +209,15 @@ tasks.register<JavaExec>("spoutSoak") {
     mainClass.set("io.github.solitaire.spwisland.ui.SpoutSoak")
     args(providers.gradleProperty("soakSeconds").orElse("660").get())
 }
+tasks.register<JavaExec>("spoutBenchmark") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.solitaire.spwisland.ui.SpoutBenchmark")
+    jvmArgs("-Djava.awt.headless=true", "--enable-native-access=ALL-UNNAMED", "-Xmx512m")
+    args(providers.gradleProperty("benchCanvas").orElse("1280x512").get(),
+        providers.gradleProperty("benchHz").orElse("120").get(),
+        providers.gradleProperty("benchSeconds").orElse("32").get())
+}
 tasks.register<JavaExec>("spoutLifecycle") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
