@@ -26,8 +26,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtimeRoot 'include\vcruntime.h'))
 $target = [System.IO.Path]::GetFullPath($Output)
 $targetDirectory = [System.IO.Path]::GetDirectoryName($target)
 [System.IO.Directory]::CreateDirectory($targetDirectory) | Out-Null
+# Keep SDK and checkout paths out of C++/WinRT error records in distributed binaries.
 $arguments = @('/nologo', '/std:c++20', '/EHsc', '/O2', '/MT', '/W4', '/permissive-', '/utf-8',
-    '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00',
+    '/DWINRT_NO_SOURCE_LOCATION', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00',
     ('/I' + (Join-Path $runtimeRoot 'include')))
 foreach ($part in @('ucrt', 'shared', 'um', 'winrt', 'cppwinrt')) {
     $arguments += '/I' + (Join-Path $sdk.FullName $part)
@@ -37,8 +38,9 @@ if ($Component -eq 'engine') {
     $arguments += @('/I' + (Join-Path $JavaHome 'include'))
     $arguments += @('/I' + (Join-Path $JavaHome 'include\win32'))
 }
-$arguments += Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "..\native\$Component") -Filter '*.cpp' -File |
-    ForEach-Object { $_.FullName }
+$sourceDirectory = Join-Path $PSScriptRoot "..\native\$Component"
+$arguments += Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.cpp' -File |
+    Sort-Object Name | ForEach-Object { $_.Name }
 $arguments += @(('/Fo' + $targetDirectory + '/'), ('/Fe' + $target), '/link', '/INCREMENTAL:NO',
     ('/LIBPATH:' + (Join-Path $runtimeRoot 'lib\x64')),
     ('/LIBPATH:' + (Join-Path $compilerRoot.FullName 'lib\onecore\x64')),
@@ -51,5 +53,10 @@ if ($Component -eq 'glass') {
 } else {
     $arguments += @('/SUBSYSTEM:WINDOWS', 'user32.lib', 'shell32.lib', 'crypt32.lib', 'ole32.lib')
 }
-& (Join-Path $compilerRoot.FullName 'bin\Hostx64\x64\cl.exe') @arguments
-if ($LASTEXITCODE -ne 0) { throw "$Component build failed: $LASTEXITCODE" }
+Push-Location -LiteralPath $sourceDirectory
+try {
+    & (Join-Path $compilerRoot.FullName 'bin\Hostx64\x64\cl.exe') @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Component build failed: $LASTEXITCODE" }
+} finally {
+    Pop-Location
+}
