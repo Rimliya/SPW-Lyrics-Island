@@ -17,6 +17,30 @@ internal class PlaybackCallbackBridge {
     private var line: LyricLine? = null
     private var lyrics: List<LyricLine>? = null
 
+    // SPW can replay the same document through a newly constructed extension instance.
+    // All instances use this one bridge. Reference identity fences off stale asynchronous loads.
+    class LyricSource(val track: Track? = null, val hints: LyricsTimingHints? = null)
+
+    @Volatile var lyricSource = LyricSource()
+        private set
+
+    fun loadWithTimingHints(track: Track, load: () -> String?): String? {
+        val ticket = synchronized(this) {
+            val active = lyricSource.track
+            if (active != null && (active.path != track.path || active.playbackId != track.playbackId)) return null
+            LyricSource(track).also { lyricSource = it }
+        }
+        // Disk access and XML parsing must not block position or seek callbacks.
+        val text = load()
+        if (lyricSource !== ticket) return null
+        val hints = LyricsTimingHints.parse(text)
+        return synchronized(this) {
+            if (lyricSource !== ticket) return null
+            if (hints != null) lyricSource = LyricSource(track, hints)
+            text
+        }
+    }
+
     @Synchronized fun attach(target: IslandRuntime) {
         track?.let { target.trackChanged(it, mediaItem) }
         status?.let(target::stateChanged)
@@ -29,11 +53,14 @@ internal class PlaybackCallbackBridge {
     }
 
     @Synchronized fun detach(target: IslandRuntime) {
-        if (runtime === target) runtime = null
+        if (runtime != null && runtime !== target) return
+        runtime = null
+        lyricSource = LyricSource()
         clearPending()
     }
 
     @Synchronized fun trackChanged(value: Track, item: PlaybackExtensionPoint.MediaItem? = null) {
+        lyricSource = LyricSource(value)
         runtime?.let { it.trackChanged(value, item); return }
         track = value
         mediaItem = item
@@ -43,6 +70,7 @@ internal class PlaybackCallbackBridge {
     }
 
     @Synchronized fun stateChanged(value: PlaybackStatus) {
+        if (value == PlaybackStatus.IDLE || value == PlaybackStatus.ENDED) lyricSource = LyricSource()
         runtime?.let { it.stateChanged(value); return }
         status = value
         if (value == PlaybackStatus.IDLE || value == PlaybackStatus.ENDED) {
@@ -73,12 +101,14 @@ internal class PlaybackCallbackBridge {
         line = null
     }
 
-    @Synchronized fun lineChanged(value: LyricLine?) {
+    @Synchronized fun lineChanged(value: LyricLine?, source: LyricSource) {
+        if (source !== lyricSource) return
         runtime?.let { it.lineChanged(value); return }
         if (value != null) line = value
     }
 
-    @Synchronized fun lyricsChanged(value: List<LyricLine>) {
+    @Synchronized fun lyricsChanged(value: List<LyricLine>, source: LyricSource) {
+        if (source !== lyricSource) return
         runtime?.let { it.lyricsChanged(value); return }
         lyrics = value
         if (line !in value) line = null

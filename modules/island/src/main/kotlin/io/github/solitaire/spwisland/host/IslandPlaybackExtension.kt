@@ -7,26 +7,14 @@ import io.github.solitaire.spwisland.diagnostics.IslandLog
 
 /** Registered through META-INF/extensions.idx; never supplies or replaces the host's lyrics. */
 class IslandPlaybackExtension : PlaybackExtensionPoint {
-    @Volatile private var hints = Pending()
-    private class Pending {
-        @Volatile var value: LyricsTimingHints? = null
-    }
-
-    /** Keep parsing outside locks. A newer load or stop invalidates an older callback. */
-    internal fun loadWithTimingHints(load: () -> String?): String? {
-        val ticket = Pending()
-        hints = ticket
-        val document = load()
-        if (hints === ticket) ticket.value = LyricsTimingHints.parse(document)
-        return document
-    }
+    internal fun loadWithTimingHints(item: PlaybackExtensionPoint.MediaItem, load: () -> String?): String? =
+        IslandPlugin.playback.loadWithTimingHints(item.toTrack(), load)
 
     override fun onBeforeLoadLyrics(mediaItem: PlaybackExtensionPoint.MediaItem): String? {
         callback("load_lyrics") { IslandPlugin.playback.trackChanged(mediaItem.toTrack(), mediaItem) }
         return null
     }
     override fun onStateChanged(state: PlaybackExtensionPoint.State) {
-        if (state == PlaybackExtensionPoint.State.Idle || state == PlaybackExtensionPoint.State.Ended) hints = Pending()
         IslandLog.state("playback", "state", state.toString())
         callback("state") { IslandPlugin.playback.stateChanged(when (state) {
             PlaybackExtensionPoint.State.Idle -> PlaybackStatus.IDLE
@@ -47,17 +35,16 @@ class IslandPlaybackExtension : PlaybackExtensionPoint {
     override fun onLyricsLineUpdated(lyricsLine: PlaybackExtensionPoint.LyricsLine?) {
         callback("lyric_line") {
             // A line callback and its document must use the same (start, end, text) identity.
-            val current = hints
-            val line = lyricsLine?.toLyricLine(current.value)
-            if (hints === current) IslandPlugin.playback.lineChanged(line)
+            val playback = IslandPlugin.playback
+            val source = playback.lyricSource
+            playback.lineChanged(lyricsLine?.toLyricLine(source.hints), source)
         }
     }
     override fun onLyricsLinesUpdated(lyricsLines: List<PlaybackExtensionPoint.LyricsLine>) {
         callback("lyric_document") {
-            val current = hints
-            val snapshot = current.value
-            val rows = lyricsLines.map { it.toLyricLine(snapshot) }
-            if (hints === current) IslandPlugin.playback.lyricsChanged(rows)
+            val playback = IslandPlugin.playback
+            val source = playback.lyricSource
+            playback.lyricsChanged(lyricsLines.map { it.toLyricLine(source.hints) }, source)
         }
     }
     private inline fun callback(name: String, action: () -> Unit) {
