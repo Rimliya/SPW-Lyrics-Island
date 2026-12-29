@@ -42,6 +42,7 @@ class LyricsLoadCoordinator(
     private val referenceLyrics: ((TrackQuery) -> LyricsDocument?)? = null,
     private val defaultContentMode: () -> LyricsContentMode = { LyricsContentMode.DEFAULT },
     private val similarityLevel: () -> LyricsSimilarity.Level = { LyricsSimilarity.Level.STANDARD },
+    private val nativeTtml: Boolean = false,
 ) : AutoCloseable {
     private val refreshRetrier = LyricsRefreshRetrier(refreshBridge, notify)
     private val current = AtomicReference<TrackQuery?>()
@@ -78,7 +79,7 @@ class LyricsLoadCoordinator(
             tasks.cancelAll()
         }
         current.get()?.takeUnless(::automaticWasSuperseded)?.let { query ->
-            output?.withdraw(query)
+            outputFor(query)?.withdraw(query)
             refreshOrNotify(query)
         }
     }
@@ -162,7 +163,7 @@ class LyricsLoadCoordinator(
                     renderedDelay = delay
                     renderedLyrics = text
                 }
-                output?.offer(query, document, delay)
+                outputFor(query)?.offer(query, document, delay)
                 return@synchronized text
             }
             if (useCache) startLoad(query, manual, reference = reference)
@@ -224,10 +225,8 @@ class LyricsLoadCoordinator(
             if (closed || !isCurrent(query) || selectionRevision != expectedRevision) return false
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate,
-                parts = content.parts, romanizationFirst = content.romanizationFirst))
-            cache.clearSavedLyrics(query)
-            cache.putLyrics(query, cached)
+            cache.replaceSelection(query, ManualOverride(local = false, source = candidate.source, candidate = candidate,
+                parts = content.parts, romanizationFirst = content.romanizationFirst), cached)
             playbackRendering = rendering
             offer(query, rendering.playback.document)
             notifiedFailures.remove(query.key)
@@ -243,10 +242,9 @@ class LyricsLoadCoordinator(
             selectionRevision++
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = true))
-            cache.clearSavedLyrics(query)
+            cache.replaceSelection(query, ManualOverride(local = true))
             notifiedFailures.remove(query.key)
-            output?.followHost(query)
+            outputFor(query)?.followHost(query)
             refreshOrNotify(query)
         }
         return true
@@ -272,10 +270,8 @@ class LyricsLoadCoordinator(
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
             qualityUpgradeAttempts.clear(query.key)
-            cache.removeOverride(query)
-            cache.clearSavedLyrics(query)
-            cache.removeLyrics(query)
-            output?.withdraw(query)
+            cache.replaceSelection(query, null)
+            outputFor(query)?.withdraw(query)
             notifiedFailures.remove(query.key)
             startLoad(query, null)
         }
@@ -287,7 +283,7 @@ class LyricsLoadCoordinator(
         val settings = delays ?: return false
         settings.set(query, delayMs)
         selectionRevision++
-        output?.setDelay(query, delayMs)
+        outputFor(query)?.setDelay(query, delayMs)
         refreshOrNotify(query)
         return true
     }
@@ -305,14 +301,14 @@ class LyricsLoadCoordinator(
                 tasks.cancel(active.key)
                 tasks.cancel(upgradeKey(active))
                 localLyrics.set(null)
-                output?.withdraw(active)
+                outputFor(active)?.withdraw(active)
                 refreshOrNotify(active)
             }
         }
     }
 
     private fun followHost(query: TrackQuery): String? {
-        if (isCurrent(query)) output?.followHost(query)
+        if (isCurrent(query)) outputFor(query)?.followHost(query)
         return null
     }
 
@@ -480,11 +476,15 @@ class LyricsLoadCoordinator(
         synchronized(renderCacheLock) {
             if (document === renderedDocument && delay == renderedDelay && duration == renderedDuration) renderedLyrics?.let { return it }
         }
-        return SpwLyricsEncoder.playbackSpl(document, delay, duration, encoded)
+        return SpwLyricsEncoder.playbackText(document, delay, duration, encoded, nativeTtml)
     }
 
+    // Native hosts consume the returned text directly. Legacy and external receivers still use JMX.
+    private fun outputFor(query: TrackQuery): LyricsOutputRouter? =
+        if (nativeTtml && !query.isExternalPlayback) null else output
+
     private fun offer(query: TrackQuery, document: LyricsDocument) {
-        if (isCurrent(query)) output?.offer(query, document, delays?.get(query) ?: 0)
+        if (isCurrent(query)) outputFor(query)?.offer(query, document, delays?.get(query) ?: 0)
     }
 
     private fun isCurrent(query: TrackQuery): Boolean = current.get()?.let {

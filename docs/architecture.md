@@ -4,15 +4,15 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `modules/island` | 灵动词岛上游快照，包含窗口、绘制、Spout2、原生组件与设置 |
-| `modules/lyrics` | SPW Lyrics 上游快照，包含来源搜索、匹配、缓存、手动搜索和批量处理 |
+| `modules/island` | 灵动词岛定制模块，包含窗口、绘制、Spout2、原生组件与设置 |
+| `modules/lyrics` | SPW Lyrics 定制模块，包含来源搜索、匹配、缓存、手动搜索和批量处理 |
 | `modules/tag-workbench` | SPW Tag Workbench 嵌入式分支，包含标签、封面、艺术家图、频谱、打轴与 ReplayGain |
 | `modules/combined` | 合并生命周期、通用页面适配、播放状态桥接与单一播放 Extension |
 | `src/main/resources` | 单一插件清单、源码链接和构建时生成的合并设置页 |
 | `scripts` | 上游同步与 `.spmod` 校验 |
 | `.github/workflows` | Windows 构建、artifact 和 tag 发布 |
 
-四个上游目录视为快照。合并相关的新逻辑应放在 `modules/combined`；需要修改上游行为时，先在对应的 fork 仓库提交，再通过 subtree 同步回来。Tag Workbench 的嵌入式生命周期只保留在 `EmbeddedWorkbench.kt`，其独立 `MainPlugin`、侧栏和 AppNavigation Hook 在 Combined 构建中排除。
+合并相关的转发放在 `modules/combined`。业务修改留在所属模块。同步 fork 时，先对照[上游审阅记录](upstream-review-20261230.md)，保留合并版已移植的补丁。Tag Workbench 的嵌入式生命周期只保留在 `EmbeddedWorkbench.kt`，其独立 `MainPlugin`、侧栏和 AppNavigation Hook 在 Combined 构建中排除。
 
 ## 生命周期
 
@@ -64,8 +64,9 @@ modules/tag-workbench/src/main/resources/preference_config.json
 - Windows 桌面词岛独立设置 Skia 图层的资源缓存上限为 32 MiB，已有更低预算时沿用原值。只复制当前图层的属性，不修改播放器或其他窗口。该上限不包含交换链、渲染目标和驱动分配。
 - 词岛在 EDT 上生成不可变 `IslandGpuFrame` 并通过 `AtomicReference` 发布；GPU 渲染线程和 Spout 发送线程不再读取 Swing 面板或可变频谱数组。
 - Lyrics 的在线工作拆为播放/手动 4、预取 2、批量 2 三个 Provider 池，批量任务不会占满当前播放请求。
+- SPW 1.21 使用原生歌词时钟和 TTML。多个本地来源交给宿主按设置排序，明确保存的手动选择优先。外部音源沿用独立的 SPL 和 JMX 输出，按会话隔离重试。
 - 歌词缓存默认约 128 MB，AMLL 索引约 16 MB；空闲维护按最近使用时间清理，当前曲目、手动匹配和本地歌词受保护。
-- AMLL 首次索引构建和刷新都在后台执行，使用完整 `raw-lyrics-index.jsonl`，同时读取旧 `index.jsonl` 作为升级回退；搜索线程只读取当前不可变索引快照。
+- AMLL 首次索引构建和刷新都在后台执行，使用完整 `raw-lyrics-index.jsonl`，同时读取旧 `index.jsonl` 作为升级回退；自动匹配在原有请求时限内读取不可变快照，并在首次就绪或刷新完成后复查新版本。
 - Tag Workbench v1.4.0 的艺术家图/封面缓存设 LRU 与字节上限，退出时释放；APEv2、DFF、Ogg、RIFF 等格式使用有界流式读取或安全写盘路径。
 - `combinedChecks` 在不启动 SPW 的情况下验证合并设置、Extension 注册、各回调代理、Tag Workbench 资源与页面注册；`verify-spmod.ps1` 再检查重复库名和 Kotlin 标准库泄漏。
 

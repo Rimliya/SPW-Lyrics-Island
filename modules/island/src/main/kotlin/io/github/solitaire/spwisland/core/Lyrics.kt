@@ -9,8 +9,11 @@ data class Word(val startMs: Long, val endMs: Long, val text: String) : java.io.
         else -> ((position - startMs).toDouble() / (endMs - startMs)).coerceIn(0.0, 1.0)
     }
 }
-data class LyricLine(val startMs: Long, val endMs: Long, val text: String,
-                     val translation: String?, val words: List<Word>) : java.io.Serializable {
+data class LyricLine @JvmOverloads constructor(
+    val startMs: Long, val endMs: Long, val text: String,
+    val translation: String?, val words: List<Word>,
+    val hasExplicitEnd: Boolean = endMs > startMs,
+) : java.io.Serializable {
     // Keep every trustworthy cell, including a single cell spanning the full line. Whether those
     // cells represent line or word timing can only be decided from the complete song.
     val timedWords: List<Word> = words.takeIf { cells ->

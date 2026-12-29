@@ -22,6 +22,23 @@ interface NativeTtmlReceiver : AutoCloseable {
     override fun close() {}
 }
 
+/** Each selection/receiver generation gets one immediate attempt and three delayed retries. */
+internal class OutputAttempts {
+    private var failures = 0
+    private var retryAt = 0L
+    private var delivered = false
+
+    fun ready(now: Long) = !delivered && failures < 4 && (failures == 0 || now - retryAt >= 0)
+
+    fun record(accepted: Boolean, now: Long) {
+        delivered = accepted
+        if (!accepted && failures < 4) {
+            retryAt = now + TimeUnit.MILLISECONDS.toNanos(500L shl failures)
+            failures++
+        }
+    }
+}
+
 /** One current-song output slot. Native TTML delivery supplements the ordinary SPW lyric timeline. */
 class LyricsOutputRouter(
     private val receiver: NativeTtmlReceiver,
@@ -40,6 +57,7 @@ class LyricsOutputRouter(
     private var revision = 0L
     private var processedRevision = -1L
     private var receiverState: Any? = null
+    private var attempts = OutputAttempts()
     private var hostSpl: String? = null
     private var closed = false
 
@@ -123,18 +141,29 @@ class LyricsOutputRouter(
             }
             return
         }
-        val state = runCatching(receiver::state).getOrNull()
+        // Probe failures should neither invalidate a successful delivery nor spend retry budget.
+        val state = runCatching(receiver::state).getOrElse { return }
         synchronized(lock) {
             if (closed || revision != expectedRevision) return
-            if (processedRevision == expectedRevision && receiverState == state) return
+            if (processedRevision != expectedRevision || receiverState != state) {
+                processedRevision = expectedRevision
+                receiverState = state
+                attempts = OutputAttempts()
+            }
+            if (!attempts.ready(System.nanoTime())) return
         }
         val raw = selected.document?.takeUnless { it.isInstrumental || it.lines.isEmpty() }?.rawTtml
-        val accepted = runCatching { receiver.selectDocument(selected.query, selected.document, selected.delayMs) }
-            .onFailure { PluginLog.taskFailure("同步播放来源歌词失败", it) }.getOrNull()
-            ?: (state != null && runCatching {
+        val external = selected.query.isExternalPlayback
+        val accepted = if (external) {
+            // Never route an external failure to the host TTML receiver.
+            runCatching { receiver.selectDocument(selected.query, selected.document, selected.delayMs) == true }
+                .onFailure { PluginLog.taskFailure("同步播放来源歌词失败", it) }.getOrDefault(false)
+        } else {
+            state != null && runCatching {
                 receiver.select(selected.query, raw, if (raw == null) 0 else selected.delayMs.toLong())
-            }.onFailure { PluginLog.taskFailure("同步 TTML 失败", it) }.getOrDefault(false))
-        if (!accepted) runCatching { receiver.clear(selected.query) }
+            }.onFailure { PluginLog.taskFailure("同步 TTML 失败", it) }.getOrDefault(false)
+        }
+        if (!accepted && !external && state != null) runCatching { receiver.clear(selected.query) }
         val stillCurrent = current(selected.query)
         val shouldRefresh = synchronized(lock) {
             if (closed || revision != expectedRevision || !stillCurrent) {
@@ -144,9 +173,9 @@ class LyricsOutputRouter(
                 PluginLog.detail { "歌词输出 revision=$expectedRevision 路径=$next 接收=$accepted" }
                 val changed = delivery != next
                 delivery = next
-                processedRevision = expectedRevision
-                receiverState = state
-                changed
+                // An absent legacy receiver needs only a state change, not repeated submissions.
+                attempts.record(accepted || (!external && state == null), System.nanoTime())
+                changed && !external
             }
         }
         // Submissions and clears share this worker: a superseded result cannot clear a newer submit.

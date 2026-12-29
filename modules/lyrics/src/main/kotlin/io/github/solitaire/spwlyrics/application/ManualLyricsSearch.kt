@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class ManualLyricsSearch(
     private val tasks: ProviderTaskPool,
     private val inspector: ManualCandidateInspector,
-    private val timeoutMillis: Long = 6_000,
+    private val timeoutMillis: Long = 9_000,
     private val preferences: LyricsPreferences = LyricsPreferences(),
 ) {
     fun search(providers: List<LyricsProvider>, query: TrackQuery, keywords: String,

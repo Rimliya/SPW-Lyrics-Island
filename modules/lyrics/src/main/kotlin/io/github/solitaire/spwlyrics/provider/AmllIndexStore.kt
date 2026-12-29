@@ -15,6 +15,9 @@ import java.nio.file.attribute.FileTime
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +46,37 @@ internal class AmllIndexStore(
     @Volatile private var closed = false
     private var generation = 0L
     private var refreshTask: Future<*>? = null
+
+    private var indexChanged = CompletableFuture<Unit>()
+
+    /** Only provider workers wait here. Ordinary search, UI callbacks and the shared refresh stay independent. */
+    fun automaticSnapshots(deadlineNanos: Long): Sequence<AmllSearchIndex> = sequence {
+        ensureCurrent()
+        val request = synchronized(lock) { generation }
+        var seen: AmllSearchIndex? = null
+        while (System.nanoTime() < deadlineNanos && !Thread.currentThread().isInterrupted) {
+            val (snapshot, change) = synchronized(lock) {
+                if (!isCurrentLocked(request)) return@sequence
+                searchIndex to indexChanged.takeIf { loading || refreshing }
+            }
+            if (snapshot != null && snapshot !== seen) {
+                seen = snapshot
+                if (!snapshot.isEmpty) yield(snapshot)
+            }
+            if (change == null) return@sequence
+            try {
+                change.get((deadlineNanos - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                return@sequence
+            }
+        }
+    }
+
+    private fun wakeReadersLocked() {
+        val previous = indexChanged
+        indexChanged = CompletableFuture()
+        previous.complete(Unit)
+    }
 
     fun search(query: TrackQuery, keywords: String, limit: Int, manual: Boolean = false): List<LyricsCandidate> {
         ensureCurrent()
@@ -78,6 +112,7 @@ internal class AmllIndexStore(
     fun clearIndex(): Boolean = synchronized(lock) {
         if (closed) return@synchronized false
         generation++
+        wakeReadersLocked()
         refreshTask?.cancel(true)
         refreshTask = null
         loading = false
@@ -117,11 +152,11 @@ internal class AmllIndexStore(
     private fun loadThenMaybeRefresh(requestedAt: Instant, request: Long) {
         val result = runCatching {
             val local = loadIndexFile()
-            if (local != null && isCurrent(request)) publish(local)
+            if (local != null) publish(local, request)
             if (local == null || local.isEmpty || isStale(requestedAt)) {
                 synchronized(lock) { if (isCurrentLocked(request)) refreshing = true }
                 val refreshed = refresh(requestedAt, request)
-                if (isCurrent(request)) publish(refreshed)
+                publish(refreshed, request)
             }
         }
         finish(result, request)
@@ -130,7 +165,7 @@ internal class AmllIndexStore(
     private fun refreshExisting(requestedAt: Instant, request: Long) {
         val result = runCatching {
             val refreshed = refresh(requestedAt, request)
-            if (isCurrent(request)) publish(refreshed)
+            publish(refreshed, request)
         }
         finish(result, request)
     }
@@ -142,6 +177,7 @@ internal class AmllIndexStore(
             loading = false
             refreshing = false
             refreshFailure = result.exceptionOrNull()
+            wakeReadersLocked()
             refreshTask = null
             val status = statusLocked(lastRefreshAttempt).copy(
                 resultsChanged = refreshed && result.isSuccess && searchIndex?.isEmpty == false,
@@ -184,8 +220,10 @@ internal class AmllIndexStore(
         try {
             Files.writeString(temporary, content, StandardCharsets.UTF_8)
             Files.setLastModifiedTime(temporary, FileTime.from(now))
-            check(isCurrent(request) && !Thread.currentThread().isInterrupted) { "AMLL index refresh cancelled" }
-            moveReplacing(temporary, indexPath)
+            synchronized(lock) {
+                check(isCurrentLocked(request) && !Thread.currentThread().isInterrupted) { "AMLL index refresh cancelled" }
+                moveReplacing(temporary, indexPath)
+            }
         } finally {
             if (Files.exists(temporary)) {
                 val recycled = runCatching {
@@ -206,9 +244,11 @@ internal class AmllIndexStore(
         }
     }
 
-    private fun publish(index: AmllSearchIndex) {
+    private fun publish(index: AmllSearchIndex, request: Long) = synchronized(lock) {
+        if (!isCurrentLocked(request)) return@synchronized
         searchIndex = index
         refreshFailure = null
+        wakeReadersLocked()
     }
 
     private fun indexFiles(): List<Path> = listOfNotNull(indexPath, legacyCacheIndexPath, legacyIndexPath).distinct()
@@ -251,6 +291,7 @@ internal class AmllIndexStore(
         val task = synchronized(lock) {
             closed = true
             generation++
+            wakeReadersLocked()
             val current = refreshTask
             refreshTask = null
             refreshListeners.clear()

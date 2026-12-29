@@ -15,11 +15,16 @@ import io.github.solitaire.spwlyrics.integration.workspace.*
 @Composable
 internal fun BatchProcessingContent(controller: BatchProcessingController) {
     val state = controller.state
+    var search by remember(controller) { mutableStateOf("") }
+    var tab by remember(controller) { mutableStateOf(BatchTab.ALL) }
+    val filter = remember(state.snapshot.items, tab, search) {
+        BatchTrackFilter(state.snapshot.items, tab, search)
+    }
+    val filtered = tab != BatchTab.ALL || search.isNotBlank()
     val summary = remember(state.snapshot, state.selectedKeys) { BatchProgressSummary.from(state) }
     Column(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && it.key == Key.F5) { controller.refresh(); true } else false
-    }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LyricsStatus("为音乐库提前搜索并缓存歌词，离开页面后任务仍会继续。")
+    }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             DesktopButton(if (state.snapshot.state in listOf(LyricsBatchState.COMPLETED, LyricsBatchState.CANCELLED)) "重新处理" else "开始处理",
                 controller::start, enabled = state.editable && state.selectedKeys.isNotEmpty(), primary = !state.active, loading = state.busy)
@@ -36,10 +41,20 @@ internal fun BatchProcessingContent(controller: BatchProcessingController) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("已选 ${summary.selected} / ${state.snapshot.items.size} 首", Modifier.padding(vertical = 8.dp), color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
             DesktopCheck(state.includeCached, { controller.includeCached(!state.includeCached) }, state.editable, "重新处理已有缓存")
-            DesktopButton("全选", { controller.selectAll(true) }, enabled = state.editable && state.keys.isNotEmpty())
-            DesktopButton("取消全选", { controller.selectAll(false) }, enabled = state.editable && state.keys.isNotEmpty())
+            DesktopButton(if (filtered) "仅选筛选结果" else "全选", { controller.selectVisible(filter, state.snapshot) },
+                enabled = state.editable && filter.size > 0)
+            DesktopButton("取消全选", controller::clearSelection, enabled = state.editable && state.selectedKeys.isNotEmpty())
         }
-        LyricsStatus(state.message, state.error)
-        BatchTrackList(state, controller::select, Modifier.weight(1f).fillMaxWidth())
+        if (state.error || state.busy && state.keys.isEmpty()) LyricsStatus(state.message, state.error)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            DesktopField(search, { search = it }, Modifier.weight(1f), placeholder = "搜索歌名、艺术家或专辑", glyph = DesktopGlyph.Search)
+            if (filtered) DesktopButton("清除筛选", { search = ""; tab = BatchTab.ALL })
+        }
+        LyricsTabs(BatchTab.entries.map { "${it.title} ${filter.count(it)}" }, tab.ordinal,
+            { tab = BatchTab.entries[it] }, compact = true)
+        key(tab, search) {
+            BatchTrackList(state, filter, controller::select, Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }

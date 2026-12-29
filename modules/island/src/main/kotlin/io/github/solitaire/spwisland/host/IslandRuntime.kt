@@ -6,6 +6,7 @@ import com.xuncorp.spw.workshop.api.WorkshopApi
 import io.github.solitaire.spwisland.core.PlaybackTimeline
 import io.github.solitaire.spwisland.core.SpectrumMode
 import io.github.solitaire.spwisland.core.performance
+import io.github.solitaire.spwisland.core.vibrateOnBass
 import io.github.solitaire.spwisland.ui.*
 import io.github.solitaire.spwisland.platform.ProcessSpectrum
 import io.github.solitaire.spwisland.platform.LinuxProcessSpectrum
@@ -138,15 +139,13 @@ class IslandRuntime(private val menuActions: IslandMenuActions? = null) : AutoCl
         val current = settings.read()
         // The Spout2 output is independent of desktop visibility and keeps its live spectrum.
         IslandLog.cadence(current.performance.diagnosticSampleIntervalNs)
+        if (spectrum is ProcessSpectrum) spectrum.measureImpact = current.vibrateOnBass
         if (!Platform.isLinux()) return // Windows capture follows each window frame.
         spectrum.setEnabled((current.enabled || current.spout.enabled) &&
             current.performance.spectrumMode == SpectrumMode.LIVE &&
             current.showsSpectrum && (!Platform.isLinux() || external.snapshot().playing))
     }
-    fun recover() = safely("window.recover") {
-        settings.set("auto_hide_on_hover", false); settings.set("click_through", false)
-        settings.set("enabled", true); settings.resetPosition()
-    }
+    fun recover() = safely("window.recover") { settings.recoverIsland() }
     fun installGnomePointer() {
         if (!Platform.isLinux() || closed) return
         Thread({ safely {

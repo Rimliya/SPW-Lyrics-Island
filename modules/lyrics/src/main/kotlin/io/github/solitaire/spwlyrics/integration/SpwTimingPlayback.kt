@@ -60,20 +60,25 @@ internal class SpwTimingPlayback : TimingPlayback {
     }
 
     private fun discover(): Access = try {
-        val type = Class.forName("com.xuncorp.voxzen.service.PlaybackController")
+        val type = Class.forName("com.xuncorp.voxzen.service.PlaybackController", true, WorkshopApi.instance.javaClass.classLoader)
         val controller = type.getField("INSTANCE").get(null)
         val serviceField = type.declaredFields.single { Modifier.isStatic(it.modifiers) && it.type.name == "com.xuncorp.voxzen.service.PlaybackService" }
         check(serviceField.trySetAccessible())
         val service = checkNotNull(serviceField.get(null))
-        // Use the same position source as the host's lyrics emitter.
-        val position = service.javaClass.declaredMethods.single { method ->
-            Modifier.isStatic(method.modifiers) && method.name.startsWith("lyricsEmitter\$lambda\$") &&
-                method.returnType == Long::class.javaPrimitiveType &&
-                method.parameterTypes.contentEquals(arrayOf(service.javaClass))
-        }.also { check(it.trySetAccessible()) }
+        val position = lyricsPositionMethod(service.javaClass).also { check(it.trySetAccessible()) }
         Access(controller, service, position,
             type.getMethod("getPlaybackSpeed"), type.getMethod("changeSpeed", Float::class.javaPrimitiveType))
     } catch (error: Exception) {
         throw IllegalStateException("当前 SPW 版本的打轴时钟或倍速接口不可用，请更新宿主或反馈版本信息。", error)
     }
+}
+
+/** SPW 1.21 moved the position callback from its emitter to the managed lyrics clock. */
+internal fun lyricsPositionMethod(service: Class<*>): Method {
+    val methods = service.declaredMethods.filter { method ->
+        Modifier.isStatic(method.modifiers) && method.returnType == Long::class.javaPrimitiveType &&
+            method.parameterCount == 1 && method.parameterTypes[0] == service
+    }
+    val modern = methods.filter { it.name.startsWith("lyricsClock\$lambda\$") }
+    return modern.ifEmpty { methods.filter { it.name.startsWith("lyricsEmitter\$lambda\$") } }.single()
 }

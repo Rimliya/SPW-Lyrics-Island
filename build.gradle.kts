@@ -5,8 +5,8 @@ plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.serialization") version "2.4.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
-    id("org.jetbrains.compose") version "1.13.0-rc01"
-    id("com.xuncorp.spw.workshop") version "0.1.0-dev24"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("com.xuncorp.spw.workshop") version "0.1.0-dev25"
     `java-library`
 }
 
@@ -56,7 +56,7 @@ sourceSets {
     }
 }
 
-val workshop = "com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24"
+val workshop = "com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev25"
 val projectUrl = providers.gradleProperty("projectUrl")
 val currentOs = OperatingSystem.current()
 val isWindows = currentOs.isWindows
@@ -75,20 +75,20 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("com.github.houbb:opencc4j:1.14.0")
-    compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
-    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
+    compileOnly("io.github.moriafly:salt-ui:3.1.0")
+    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0")
     implementation("org.jetbrains.skiko:skiko-awt:$skikoVersion")
     runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:$skikoVersion")
 
     metadataSources("net.jthink:jaudiotagger:3.0.1:sources")
     testImplementation(kotlin("stdlib"))
     testImplementation(kotlin("test"))
-    testImplementation("io.github.moriafly:salt-ui:3.1.0-alpha02")
+    testImplementation("io.github.moriafly:salt-ui:3.1.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation(workshop) { isTransitive = false }
     testImplementation("org.pf4j:pf4j:3.12.0")
-    testImplementation("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
+    testImplementation("org.jetbrains.compose.desktop:desktop:1.13.0")
     testImplementation("net.java.dev.jna:jna:5.17.0")
     testImplementation("net.java.dev.jna:jna-platform:5.17.0")
 }

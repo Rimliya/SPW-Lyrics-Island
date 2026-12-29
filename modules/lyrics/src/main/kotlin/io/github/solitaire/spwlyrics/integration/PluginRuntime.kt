@@ -84,7 +84,8 @@ object PluginRuntime {
     private var hostRestoreAt = 0L
     private var externalTask: ScheduledFuture<*>? = null
     private val libraryTracks = SpwLibraryTrackSource { externalPlayback.snapshot()?.toQuery() }
-    private val localTtmlLyrics = LocalTtmlLyricsLoader()
+    private val nativeTtml by lazy { SpwLyricsReloadClock.nativePlaybackAvailable() }
+    private val localTtmlLyrics by lazy { LocalTtmlLyricsLoader(respectHostOrder = nativeTtml) }
 
     @Synchronized
     @OptIn(UnstableSpwWorkshopApi::class)
@@ -129,7 +130,7 @@ object PluginRuntime {
         ).also { amllProvider = it }
         val providers = listOf(
             amll,
-            QqMusicProvider(http),
+            QqMusicProvider(ProviderHttpClient(connectTimeout = Duration.ofSeconds(3), requestTimeout = Duration.ofSeconds(8))),
             KugouMusicProvider(http),
             NeteaseMusicProvider(http),
             SodaMusicProvider(http),
@@ -167,6 +168,7 @@ object PluginRuntime {
             refresh = { refreshBridge.reloadCurrentLyrics() },
         )
         installedCoordinator = LyricsLoadCoordinator(
+            nativeTtml = nativeTtml,
             defaultContentMode = { settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT },
             cache = cache,
             resolver = resolver,
@@ -185,7 +187,7 @@ object PluginRuntime {
             similarityLevel = { settings?.similarityLevel() ?: LyricsSimilarity.Level.STANDARD },
         )
         coordinator = installedCoordinator
-        lyricsReloadClock = SpwLyricsReloadClock.install { coordinator === installedCoordinator }
+        if (!nativeTtml) lyricsReloadClock = SpwLyricsReloadClock.install { coordinator === installedCoordinator }
         precache = LyricsPrecache(
             loadLibrary = libraryTracks::loadForPrecache,
             prepare = { query ->

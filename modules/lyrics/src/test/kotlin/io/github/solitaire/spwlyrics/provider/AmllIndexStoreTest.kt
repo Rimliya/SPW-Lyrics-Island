@@ -92,6 +92,40 @@ class AmllIndexStoreTest {
         }
     }
 
+    @Test
+    fun automaticSearchPublishesLocalThenRevisitsARefreshedIndex(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+        val file = Files.writeString(root.resolve("raw-lyrics-index.jsonl"), INDEX)
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.from(Instant.EPOCH))
+        val http = BlockingHttp(INDEX.replace("one.ttml", "two.ttml"))
+        val query = TrackQuery("Song", listOf("Artist"), "Album")
+        AmllIndexStore(root, http, Clock.systemUTC()).use { store ->
+            try {
+                val snapshots = store.automaticSnapshots(System.nanoTime() + TimeUnit.SECONDS.toNanos(5)).iterator()
+                fun nextId() = snapshots.next().search(query, "Song", 5, false).single().remoteId
+                assertEquals("one.ttml", nextId())
+                assertTrue(http.entered.await(2, TimeUnit.SECONDS))
+                http.release.countDown()
+                assertEquals("two.ttml", nextId())
+                assertTrue(!snapshots.hasNext())
+                assertEquals(1, http.calls)
+            } finally { http.release.countDown() }
+        }
+    }
+
+    @Test
+    fun expiringOneSearchDoesNotCancelTheSharedRefresh(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+        val http = BlockingHttp(INDEX)
+        AmllIndexStore(root, http, Clock.systemUTC()).use { store ->
+            try {
+                assertTrue(store.automaticSnapshots(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100)).none())
+                assertTrue(http.entered.await(2, TimeUnit.SECONDS))
+                http.release.countDown()
+                assertTrue(store.automaticSnapshots(System.nanoTime() + TimeUnit.SECONDS.toNanos(3)).any { !it.isEmpty })
+                assertEquals(1, http.calls)
+            } finally { http.release.countDown() }
+        }
+    }
+
     private fun awaitResult(store: AmllIndexStore, query: TrackQuery): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         while (System.nanoTime() < deadline) {

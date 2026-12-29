@@ -96,14 +96,32 @@ object MatchEngine {
                     .thenByDescending { it.candidate.qualityHint?.rank ?: -1 }
                     .thenBy { it.candidate.remoteId },
             )
-        val best = ranked.firstOrNull() ?: return MatchDecision(null, ranked, false)
-        if (!accepts(best)) return MatchDecision(null, ranked, false)
-        val second = ranked.drop(1).firstOrNull {
-            accepts(it) && !sameMetadata(best.candidate, it.candidate)
+        val best = ranked.firstOrNull(accepts) ?: return MatchDecision(null, ranked, false)
+        val second = ranked.firstOrNull {
+            it !== best && accepts(it) && !sameMetadata(best.candidate, it.candidate)
         }
         val ambiguous = second != null && best.score - second.score < MIN_GAP
         return MatchDecision(if (ambiguous) null else best, ranked, ambiguous)
     }
+
+    /** Retry only a compatible recording. An ambiguous decision must never become a fallback. */
+    internal fun alternatives(decision: MatchDecision, accepts: (CandidateScore) -> Boolean): List<LyricsCandidate> {
+        val best = decision.winner?.candidate ?: return emptyList()
+        return decision.ranked.filter { score ->
+            val other = score.candidate
+            if (other == best) return@filter true
+            if (!accepts(score) || !sameMetadata(best, other)) return@filter false
+            if (best.durationMs != null && other.durationMs != null &&
+                abs(best.durationMs - other.durationMs) > SAME_RECORDING_DURATION_TOLERANCE_MS) return@filter false
+            val left = isrc(best)
+            val right = isrc(other)
+            left == null || right == null || left == right
+        }.map { it.candidate }
+    }
+
+    private fun isrc(candidate: LyricsCandidate) = candidate.externalIds.entries
+        .firstOrNull { it.key.equals("isrc", true) }?.value?.filter(Char::isLetterOrDigit)
+        ?.takeIf(String::isNotBlank)?.uppercase()
 
     private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): Double? {
         val localArtists = (query.artists + query.albumArtists)

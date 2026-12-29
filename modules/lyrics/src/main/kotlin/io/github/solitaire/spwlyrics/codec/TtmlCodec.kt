@@ -5,24 +5,12 @@ import io.github.solitaire.spwlyrics.domain.LyricWord
 import io.github.solitaire.spwlyrics.domain.LyricsDocument
 import io.github.solitaire.spwlyrics.domain.LyricsFormat
 import io.github.solitaire.spwlyrics.domain.LyricsSource
-import java.io.StringReader
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.Node
-import org.xml.sax.InputSource
 
 class TtmlCodec : LyricCodec {
     override fun parse(raw: String, source: LyricsSource): LyricsDocument {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature("http://xml.org/sax/features/external-general-entities", false)
-            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
-        }
-        val document = factory.newDocumentBuilder().parse(InputSource(StringReader(raw)))
+        val document = TtmlXmlDocument.parse(raw)
         require(document.documentElement.localName == "tt" &&
             document.documentElement.namespaceURI in setOf(null, "", "http://www.w3.org/ns/ttml")) { "XML 歌词必须使用 TTML 的 tt 根元素。" }
         val secondary = TtmlSecondaryText(document)
@@ -155,29 +143,29 @@ class TtmlCodec : LyricCodec {
 
     private fun Element.role(): String = attribute("role").lowercase()
 
-    private fun parseTime(value: String): Long? {
+    internal fun parseTime(value: String): Long? {
         if (value.isBlank()) return null
-        Regex("^(\\d+):(\\d{1,2}):(\\d{1,2})(?:[.,](\\d+))?$").matchEntire(value)?.let { match ->
+        HMS_TIME.matchEntire(value)?.let { match ->
             val fraction = match.groupValues[4].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
             return match.groupValues[1].toLong() * 3_600_000 +
                 match.groupValues[2].toLong() * 60_000 +
                 match.groupValues[3].toLong() * 1_000 + fraction
         }
-        Regex("^(\\d+):(\\d{1,2})(?:[.,](\\d+))?$").matchEntire(value)?.let { match ->
+        MS_TIME.matchEntire(value)?.let { match ->
             val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
             return match.groupValues[1].toLong() * 60_000 +
                 match.groupValues[2].toLong() * 1_000 + fraction
         }
-        Regex("^([0-9.]+)(ms|s|m|h)$").matchEntire(value)?.let { match ->
+        UNIT_TIME.matchEntire(value)?.let { match ->
             val multiplier = when (match.groupValues[2]) {
                 "ms" -> 1.0
                 "s" -> 1_000.0
                 "m" -> 60_000.0
                 else -> 3_600_000.0
             }
-            return (match.groupValues[1].toDouble() * multiplier).toLong()
+            return match.groupValues[1].toDoubleOrNull()?.let { (it * multiplier).toLong() }
         }
-        Regex("""^(\d+(?:[.,]\d+)?)$""").matchEntire(value)?.let { match ->
+        BARE_TIME.matchEntire(value)?.let { match ->
             return (match.groupValues[1].replace(',', '.').toDouble() * 1_000).toLong()
         }
         return null
@@ -189,6 +177,10 @@ class TtmlCodec : LyricCodec {
     )
 
     private companion object {
+        val HMS_TIME = Regex("^(\\d+):(\\d{1,2}):(\\d{1,2})(?:[.,](\\d+))?$")
+        val MS_TIME = Regex("^(\\d+):(\\d{1,2})(?:[.,](\\d+))?$")
+        val UNIT_TIME = Regex("^([0-9.]+)(ms|s|m|h)$")
+        val BARE_TIME = Regex("""^(\d+(?:[.,]\d+)?)$""")
         val BACKGROUND_ROLES = setOf("x-bg", "background")
     }
 }

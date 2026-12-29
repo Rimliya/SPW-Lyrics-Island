@@ -81,12 +81,12 @@ class PlaybackTimeline(nanoTime: () -> Long = System::nanoTime) : PlaybackSource
             }
         }
     }
-    fun lyricsChanged(value: List<LyricLine>) {
-        val document = LyricsDocument.EMPTY.withUpdates(value.filter {
-            it.text.isNotBlank() && it.startMs >= 0 && it.endMs >= it.startMs
-        })
+    fun lyricsChanged(value: List<LyricLine>, inferEnds: Boolean = true) {
+        val token = trackGeneration()
+        val rows = value.filter { it.text.isNotBlank() && it.startMs >= 0 && it.endMs >= it.startMs }
+        val document = LyricsDocument.EMPTY.withUpdates(if (inferEnds) markSynthesizedEnds(rows) else rows)
         synchronized(this) {
-            if (status == PlaybackStatus.ENDED) return
+            if (generation != token || status == PlaybackStatus.ENDED) return
             // Every full snapshot is authoritative, including empty reload/clear notifications.
             callbackLyrics = LyricsDocument.EMPTY
             hasLyricsSnapshot = true
@@ -94,7 +94,7 @@ class PlaybackTimeline(nanoTime: () -> Long = System::nanoTime) : PlaybackSource
             mergedLyrics = document
             val paused = pausedPresentation
             val retained = if (paused != null) paused.line else line
-            line = retained?.takeIf { it in document.lines }
+            line = retained?.let(document::canonical)
                 ?: document.lastStarted(paused?.positionMs ?: clock.currentPosition())
             pausedPresentation = paused?.copy(line = line, lyrics = document)
         }
@@ -147,4 +147,21 @@ class PlaybackTimeline(nanoTime: () -> Long = System::nanoTime) : PlaybackSource
     }
     private data class PausedPresentation(val track: Track?, val line: LyricLine?,
                                           val positionMs: Long, val lyrics: LyricsDocument)
+
+    companion object {
+        // Host LRC parsers commonly fill endMs with the next line's startMs when the source has no
+        // explicit end timestamps. Detect that zero-gap, line-only pattern so the 4s fallback applies.
+        private fun markSynthesizedEnds(lines: List<LyricLine>): List<LyricLine> {
+            if (lines.any { it.hasWordTimingEvidence }) return lines
+            val distinctStarts = lines.map { it.startMs }.distinct().sorted()
+            if (distinctStarts.size < 3) return lines
+            val nextStart = distinctStarts.zipWithNext().toMap()
+            val synthesized = lines.all { line ->
+                val expected = nextStart[line.startMs]
+                if (expected != null) line.endMs == expected else true
+            }
+            if (!synthesized) return lines
+            return lines.map { if (it.hasExplicitEnd) it.copy(hasExplicitEnd = false) else it }
+        }
+    }
 }

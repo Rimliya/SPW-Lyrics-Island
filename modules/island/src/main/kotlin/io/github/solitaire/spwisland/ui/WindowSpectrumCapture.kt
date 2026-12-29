@@ -4,6 +4,7 @@ package io.github.solitaire.spwisland.ui
 import io.github.solitaire.spwisland.core.IslandSettings
 import io.github.solitaire.spwisland.core.SpectrumMode
 import io.github.solitaire.spwisland.core.performance
+import io.github.solitaire.spwisland.core.vibrateOnBass
 
 /** EDT only. Hidden windows still tick, so brief interruptions need no separate timer. */
 internal class WindowSpectrumCapture(private val setEnabled: (Boolean) -> Unit) {
@@ -12,14 +13,15 @@ internal class WindowSpectrumCapture(private val setEnabled: (Boolean) -> Unit) 
 
     fun update(settings: IslandSettings, playing: Boolean, pose: IslandHoverMotion.Pose, nowNs: Long,
                spoutActive: Boolean = settings.spout.enabled) {
-        if ((!settings.enabled && !spoutActive) || !settings.showsSpectrum ||
-            settings.performance.spectrumMode != SpectrumMode.LIVE) {
+        val receiver = spoutActive && settings.showsSpectrum
+        val desktop = settings.enabled && (settings.showsSpectrum || settings.vibrateOnBass)
+        if ((!desktop && !receiver) || settings.performance.spectrumMode != SpectrumMode.LIVE) {
             stop()
             return
         }
 
         // Hover suppression can fully collapse the content without hiding the native peer.
-        if (playing && (spoutActive || pose.reveal > 0.0)) {
+        if (playing && (receiver || (desktop && pose.reveal > 0.0))) {
             idleSinceNs = null
             if (!running) {
                 setEnabled(true)

@@ -24,8 +24,11 @@ internal object TtmlXmlDocument {
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
             setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
             setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            setAttribute("http://www.oracle.com/xml/jaxp/properties/maxElementDepth", "64")
         }
-        return factory.newDocumentBuilder().parse(InputSource(StringReader(raw)))
+        val parser = factory.newDocumentBuilder()
+        parser.setErrorHandler(org.xml.sax.helpers.DefaultHandler())
+        return parser.parse(InputSource(StringReader(raw.removePrefix("\uFEFF"))))
     }
 
     fun write(xml: Document): String {

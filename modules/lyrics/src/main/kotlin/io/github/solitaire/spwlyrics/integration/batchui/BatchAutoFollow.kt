@@ -6,8 +6,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
-import io.github.solitaire.spwlyrics.application.LyricsBatchItemState
-import io.github.solitaire.spwlyrics.application.LyricsBatchState
 import kotlinx.coroutines.delay
 
 /** A monotonic quiet period, independent of Compose frames and snapshot polling. */
@@ -21,7 +19,7 @@ internal data class BatchListFollowing(val modifier: Modifier, val userInput: ()
 
 /** Observe genuine input, never isScrollInProgress: our own animation must not pause following. */
 @Composable
-internal fun rememberBatchAutoFollow(state: BatchProcessingState, list: LazyListState,
+internal fun rememberBatchAutoFollow(target: Int, list: LazyListState,
     scrollbar: MutableInteractionSource): BatchListFollowing {
     val pause = remember { BatchFollowPause() }
     var inputEpoch by remember { mutableLongStateOf(0) }
@@ -29,8 +27,6 @@ internal fun rememberBatchAutoFollow(state: BatchProcessingState, list: LazyList
     val dragged by list.interactionSource.collectIsDraggedAsState()
     val scrollbarDragged by scrollbar.collectIsDraggedAsState()
     val userInput = remember(pause) { { pause.userInput(System.nanoTime()); inputEpoch++; Unit } }
-    val target = if (state.snapshot.state == LyricsBatchState.RUNNING)
-        state.snapshot.items.indexOfLast { it.state == LyricsBatchItemState.SEARCHING } else -1
     LaunchedEffect(target, inputEpoch, held, dragged, scrollbarDragged) {
         if (target < 0 || held || dragged || scrollbarDragged) return@LaunchedEffect
         val remaining = pause.remainingNanos(System.nanoTime())

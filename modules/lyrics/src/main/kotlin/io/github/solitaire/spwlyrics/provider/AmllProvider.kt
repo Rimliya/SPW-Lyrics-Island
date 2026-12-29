@@ -20,6 +20,17 @@ class AmllProvider(
     override val source: LyricsSource = LyricsSource.AMLL
     private val index = AmllIndexStore(cacheDirectory, indexHttp, clock, legacyIndexPath)
 
+    internal fun automaticBatches(query: TrackQuery, limit: Int, deadlineNanos: Long) =
+        index.automaticSnapshots(deadlineNanos).map { snapshot ->
+            val matches = linkedMapOf<String, LyricsCandidate>()
+            for (keywords in automaticSearchQueries(query)) {
+                if (Thread.currentThread().isInterrupted || System.nanoTime() >= deadlineNanos) break
+                snapshot.search(query, keywords, limit, manual = false).forEach { matches.putIfAbsent(it.remoteId, it) }
+                if (matches.size >= limit) break
+            }
+            matches.values.take(limit)
+        }
+
     override fun search(query: TrackQuery, keywords: String, limit: Int): List<LyricsCandidate> =
         index.search(query, keywords, limit)
 

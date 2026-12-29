@@ -74,9 +74,9 @@ internal class ProviderTaskPool(
         return completed.sortedBy(IndexedValue<T>::index)
     }
 
-    /** Publishes usable results progressively while unfinished providers retain their deadline. */
-    fun <T> collectProgressively(
-        tasks: List<() -> T?>,
+    /** Provider workers can offer several candidates. The caller alone chooses and publishes snapshots. */
+    fun <T : Any> collectProgressively(
+        tasks: List<((T) -> Unit) -> Unit>,
         snapshotDeadlineNanos: Long,
         completionDeadlineNanos: Long = Long.MAX_VALUE,
         snapshotWhen: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Boolean = { _, _ -> false },
@@ -84,53 +84,47 @@ internal class ProviderTaskPool(
         onProgress: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Unit = { _, _ -> },
         onSnapshot: (List<IndexedValue<T>>) -> Unit,
     ): List<IndexedValue<T>> {
-        if (tasks.isEmpty()) {
-            onSnapshot(emptyList())
-            return emptyList()
-        }
-        val completion = ExecutorCompletionService<TaskOutcome<T>>(executor)
-        val futures = tasks.mapIndexed { index, task ->
-            completion.submit {
-                TaskOutcome(index, runCatching { task() }.getOrNull())
-            }
-        }
+        val outcomes = LinkedBlockingQueue<TaskOutcome<T>>()
         val completed = mutableListOf<IndexedValue<T>>()
         val pending = tasks.indices.toMutableSet()
+        val futures = mutableListOf<java.util.concurrent.Future<Unit>>()
         var snapshotPublished = false
         try {
-            while (pending.isNotEmpty()) {
-                val remaining = remainingNanos(snapshotDeadlineNanos)
-                if (remaining <= 0L) break
-                val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
-                val outcome = future.get()
-                pending -= outcome.index
-                outcome.value?.let { completed += IndexedValue(outcome.index, it) }
-                onProgress(completed.sortedBy(IndexedValue<T>::index), pending.toSet())
-                if (outcome.value != null && snapshotWhen(completed, pending)) {
-                    onSnapshot(completed.sortedBy(IndexedValue<T>::index))
+            tasks.forEachIndexed { index, task ->
+                futures += submit {
+                    try {
+                        task { value -> outcomes.offer(TaskOutcome(index, value)) }
+                    } finally {
+                        outcomes.offer(TaskOutcome(index, null))
+                    }
+                }
+            }
+            while (pending.isNotEmpty() && !executor.isShutdown) {
+                if (!snapshotPublished && remainingNanos(snapshotDeadlineNanos) <= 0L) {
+                    onSnapshot(completed.sortedBy { it.index })
                     snapshotPublished = true
                 }
-                if (stopWhen(completed, pending)) break
-            }
-            if (!snapshotPublished) onSnapshot(completed.sortedBy(IndexedValue<T>::index))
-            while (pending.isNotEmpty() && !stopWhen(completed, pending)) {
-                val remaining = remainingNanos(completionDeadlineNanos)
+                val deadline = if (snapshotPublished) completionDeadlineNanos
+                    else minOf(snapshotDeadlineNanos, completionDeadlineNanos)
+                val remaining = remainingNanos(deadline)
                 if (remaining <= 0L) break
-                val future = if (completionDeadlineNanos == Long.MAX_VALUE) {
-                    completion.take()
-                } else {
-                    completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                val event = outcomes.poll(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(250)), TimeUnit.NANOSECONDS)
+                    ?: continue
+                if (event.value == null) pending -= event.index
+                else completed += IndexedValue(event.index, event.value)
+                val ordered = completed.sortedBy { it.index }
+                onProgress(ordered, pending.toSet())
+                if (event.value != null && (snapshotPublished || snapshotWhen(ordered, pending))) {
+                    onSnapshot(ordered)
+                    snapshotPublished = true
                 }
-                val outcome = future.get()
-                pending -= outcome.index
-                outcome.value?.let { completed += IndexedValue(outcome.index, it) }
-                onProgress(completed.sortedBy(IndexedValue<T>::index), pending.toSet())
-                if (outcome.value != null) onSnapshot(completed.sortedBy(IndexedValue<T>::index))
+                if (stopWhen(ordered, pending)) break
             }
+            if (!snapshotPublished) onSnapshot(completed.sortedBy { it.index })
         } finally {
             futures.filterNot { it.isDone }.forEach { it.cancel(true) }
         }
-        return completed.sortedBy(IndexedValue<T>::index)
+        return completed.sortedBy { it.index }
     }
 
     override fun close() {

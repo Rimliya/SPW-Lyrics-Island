@@ -10,20 +10,30 @@ import kotlin.math.ceil
 /** Maps visibility motion to a sticky notch or a centred body, without scaling content. */
 internal object IslandHoverGeometry {
     data class MaskKey(val width: Int, val height: Int, val shape: IslandShape, val squircle: Boolean, val roundness: Int,
-                       val reveal: Double, val prewarm: Boolean, val controls: ControlIsland?)
+                       val reveal: Double, val prewarm: Boolean, val controls: ControlIsland?, val inset: Double = 0.0)
     data class Frame(val shape: Shape, val lyrics: Shape, val maskKey: MaskKey, val opacity: Double,
                      val contentOpacity: Double, val contentOffsetY: Double)
 
     fun frame(width: Int, height: Int, shape: IslandShape, roundness: Int, squircle: Boolean,
-              pose: IslandHoverMotion.Pose, previous: Frame? = null, controls: ControlIsland? = null): Frame {
+              pose: IslandHoverMotion.Pose, previous: Frame? = null, controls: ControlIsland? = null,
+              inset: Double = 0.0): Frame {
         val reveal = pose.reveal
         val w = (width - 1.0).coerceAtLeast(0.0)
         val h = (height - 1.0).coerceAtLeast(0.0)
         val notch = shape == IslandShape.NOTCH
         val prewarm = reveal == 0.0 && pose.animating
-        val key = MaskKey(width, height, shape, squircle, roundness, reveal, prewarm, controls)
+        val key = MaskKey(width, height, shape, squircle, roundness, reveal, prewarm, controls, inset)
         if (previous?.maskKey == key) return previous
-        val body = if (reveal == 1.0 || prewarm) IslandGeometry.silhouette(width, height, shape, roundness, squircle)
+        val body = if (inset > 0.0 && reveal == 1.0 && controls == null) {
+            val top = if (notch) 0.0 else inset
+            val innerWidth = (w - 2 * inset).coerceAtLeast(0.0)
+            val innerHeight = (h - top - inset).coerceAtLeast(0.0)
+            val contour = if (notch || squircle)
+                IslandOutline.body(innerWidth, innerHeight, notch, shape.roundness(roundness))
+            else AffineTransform.getTranslateInstance(.5, .5).createTransformedShape(
+                ContinuousCornerPath.roundedRectangle(innerWidth, innerHeight, shape.roundness(roundness), false))
+            AffineTransform.getTranslateInstance(inset, top).createTransformedShape(contour)
+        } else if (reveal == 1.0 || prewarm) IslandGeometry.silhouette(width, height, shape, roundness, squircle)
             else if (notch || squircle) IslandOutline.body(w, h, notch, shape.roundness(roundness), reveal)
             else revealShape(w, h, shape, roundness, squircle, reveal)
         val lyrics = if (controls == null || controls.main.x == 0 && controls.main.y == 0) body

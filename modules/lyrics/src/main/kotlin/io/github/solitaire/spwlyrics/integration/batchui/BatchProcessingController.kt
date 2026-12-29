@@ -38,8 +38,11 @@ internal class BatchProcessingController(
     fun select(key: String) {
         if (state.editable) state = state.copy(selectedKeys = if (key in state.selectedKeys) state.selectedKeys - key else state.selectedKeys + key)
     }
-    fun selectAll(value: Boolean) {
-        if (state.editable) state = state.copy(selectedKeys = if (value) state.keys.toSet() else emptySet())
+    fun selectVisible(filter: BatchTrackFilter, snapshot: LyricsBatchSnapshot) {
+        if (state.editable && state.snapshot === snapshot) state = state.copy(selectedKeys = filter.visibleKeys(state.keys))
+    }
+    fun clearSelection() {
+        if (state.editable) state = state.copy(selectedKeys = emptySet())
     }
 
     fun start() {

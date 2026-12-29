@@ -64,3 +64,7 @@ internal val IslandSettings.desktopBackdrop: IslandBackgroundStyle?
 
 internal val IslandSettings.animateArtworkFlow: Boolean
     get() = backgroundStyle == IslandBackgroundStyle.ARTWORK_FLOW && performance.animateArtworkFlow
+
+/** Desktop-only. The OBS sender uses a fixed canvas and never requests an extra audio channel. */
+internal val IslandSettings.vibrateOnBass: Boolean
+    get() = enabled && bassVibration && performance.spectrumMode == SpectrumMode.LIVE

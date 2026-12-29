@@ -14,6 +14,7 @@ import io.github.solitaire.spwlyrics.domain.TrackQuery
 import io.github.solitaire.spwlyrics.domain.ProviderSearchStatus
 import io.github.solitaire.spwlyrics.domain.LyricsPreferences
 import io.github.solitaire.spwlyrics.provider.LyricsProvider
+import io.github.solitaire.spwlyrics.provider.AmllProvider
 import io.github.solitaire.spwlyrics.storage.CachedLyrics
 import io.github.solitaire.spwlyrics.storage.LyricsCacheValidation
 import java.time.Clock
@@ -107,9 +108,10 @@ class LyricsResolver(
         val preparedReference = LyricsSimilarity.prepare(reference)
         val validation = LyricsCacheValidation.current(reference, similarity)
         onProgress(LyricsResolutionProgress(LyricsResolutionStage.SEARCHING, 0.04, "开始并行搜索 ${selected.size} 个歌词来源"))
-        val completed = taskPool.collectProgressively(
+        var published: FetchedLyrics? = null
+        val completed = taskPool.collectProgressively<FetchedLyrics>(
             tasks = selected.map { provider ->
-                {
+                { emit ->
                     resolveProvider(
                         provider,
                         query,
@@ -117,6 +119,8 @@ class LyricsResolver(
                         minimumQuality,
                         preparedReference,
                         similarity,
+                        order,
+                        emit,
                     )
                 }
             },
@@ -142,7 +146,11 @@ class LyricsResolver(
                 )
             },
         ) { snapshot ->
-            selectResolved(snapshot, order)?.copy(validation = validation)?.let(onSnapshot)
+            val next = LyricsSelectionPolicy.select(snapshot.map { it.value }, order)
+            if (next != null && next !== published) {
+                published = next
+                resolved(next)?.copy(selectionKey = order.key, validation = validation)?.let(onSnapshot)
+            }
         }
         val resolved = selectResolved(completed, order)?.copy(validation = validation)
         onProgress(
@@ -240,14 +248,36 @@ class LyricsResolver(
         minimumQuality: LyricsQuality,
         reference: LyricsSimilarity.Reference?,
         similarity: LyricsSimilarity.Level,
-    ): FetchedLyrics? {
-        val winner = findWinner(provider, query, deadlineNanos) ?: return null
-        if (System.nanoTime() >= deadlineNanos) return null
-        val document = fetchDocument(provider, winner)
-            ?.takeIf { it.quality.rank >= minimumQuality.rank }
-            ?.takeIf { LyricsSimilarity.accepts(reference, it, similarity) }
-            ?: return null
-        return FetchedLyrics(winner, document)
+        order: LyricsPreferences,
+        emit: (FetchedLyrics) -> Unit,
+    ) {
+        fun active() = System.nanoTime() < deadlineNanos && !Thread.currentThread().isInterrupted
+        val indexed = provider is AmllProvider
+        val batches = if (provider is AmllProvider) {
+            provider.automaticBatches(query, AUTOMATIC_RESULTS_PER_SOURCE, deadlineNanos)
+        } else {
+            provider.automaticSearchQueries(query).asSequence().takeWhile { active() }
+                .map { search(provider, query, it) }
+        }
+        val candidates = linkedMapOf<String, LyricsCandidate>()
+        for (batch in batches) {
+            if (!active()) return
+            if (indexed) candidates.clear()
+            batch.forEach { candidates.putIfAbsent(it.remoteId, it) }
+            val decision = MatchEngine.decide(query, candidates.values.toList(), PreferredSourceMatchPolicy::accepts)
+            val alternatives = MatchEngine.alternatives(decision, PreferredSourceMatchPolicy::accepts)
+            for (candidate in alternatives.take(MAX_FETCHES_PER_BATCH)) {
+                if (!active()) return
+                val document = fetchDocument(provider, candidate)
+                    ?.takeIf { it.quality.rank >= minimumQuality.rank && it.quality in order.qualities }
+                    ?.takeIf { it.lines.any { line -> line.text.isNotBlank() } }
+                    ?.takeIf { LyricsSimilarity.accepts(reference, it, similarity) } ?: continue
+                if (!active()) return
+                emit(FetchedLyrics(candidate, document))
+                if (document.quality == order.qualities.first()) return
+            }
+            if (!indexed && alternatives.isNotEmpty()) return
+        }
     }
 
     override fun close() {
@@ -264,23 +294,8 @@ class LyricsResolver(
             .onSuccess { PluginLog.detail { "获取歌词 ${provider.source} 行数=${it?.lines?.size ?: 0}" } }
             .getOrNull()?.takeIf { it.lines.isNotEmpty() }
 
-    private fun findWinner(
-        provider: LyricsProvider,
-        query: TrackQuery,
-        deadlineNanos: Long,
-        accepts: (CandidateScore) -> Boolean = PreferredSourceMatchPolicy::accepts,
-    ): LyricsCandidate? {
-        val candidates = linkedMapOf<String, LyricsCandidate>()
-        for (keywords in provider.automaticSearchQueries(query)) {
-            if (System.nanoTime() >= deadlineNanos) break
-            search(provider, query, keywords).forEach { candidates.putIfAbsent(it.remoteId, it) }
-            MatchEngine.decide(query, candidates.values.toList(), accepts)
-                .winner?.candidate?.let { return it }
-        }
-        return MatchEngine.decide(query, candidates.values.toList(), accepts).winner?.candidate
-    }
-
     private companion object {
+        const val MAX_FETCHES_PER_BATCH = 3
         const val AUTOMATIC_RESULTS_PER_SOURCE = 20
         const val PROVIDER_SEARCH_BUDGET_MILLIS = 12_000L
         const val FULL_SEARCH_TIMEOUT_MILLIS = 20_000L

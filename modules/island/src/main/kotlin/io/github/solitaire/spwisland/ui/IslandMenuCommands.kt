@@ -38,15 +38,11 @@ internal class IslandMenuCommands(
             LOW_PERFORMANCE -> store.set("reduced_motion", !value.lowPerformance)
             PLAYBACK_QUEUE -> store.set("control_playback_queue", !value.controlPlaybackQueue)
             SPOUT -> store.set("spout_enabled", !value.spout.enabled)
-            CLICK_THROUGH -> {
-                val enable = !value.clickThrough && !value.autoHideOnHover
-                if (!enable && value.autoHideOnHover) store.set("auto_hide_on_hover", false)
-                store.set("click_through", enable)
-            }
+            CLICK_THROUGH -> store.setClickThrough(!value.clickThrough && !value.autoHideOnHover)
             AUTO_HIDE -> store.set("auto_hide_on_hover", !value.autoHideOnHover)
             ENABLED -> store.set("enabled", !value.enabled)
             DISABLE_CURRENT_LYRICS -> actions?.disableCurrentLyrics()
-            RECOVER -> { store.set("auto_hide_on_hover", false); store.set("click_through", false); store.set("enabled", true) }
+            RECOVER -> store.recoverIsland()
             RESET_POSITION -> store.resetPosition()
             ABOUT -> showAbout()
         }

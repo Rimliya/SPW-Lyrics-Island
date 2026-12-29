@@ -119,6 +119,8 @@ internal class LinuxIslandProcess(private val timeline: PlaybackSource, private 
                 "position" -> settings.savePosition(a[0], a[1].toInt(), a[2].toInt(),
                     requireNotNull(IslandAnchor.fromStorage(a[3])))
                 "reset" -> settings.resetPosition()
+                "clickThrough" -> settings.setClickThrough(a.single().toBooleanStrict())
+                "recover" -> settings.recoverIsland()
                 "reset_all" -> settings.resetAll()
                 "error" -> report(IllegalStateException(a.single()))
             }

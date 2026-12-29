@@ -6,6 +6,7 @@ import io.github.solitaire.spwisland.diagnostics.IslandLog
 import com.sun.jna.Platform
 import io.github.solitaire.spwisland.core.*
 import io.github.solitaire.spwisland.platform.WindowsOverlay
+import io.github.solitaire.spwisland.platform.SpectrumSource
 import io.github.solitaire.spwisland.platform.WindowsSystemUi
 import io.github.solitaire.spwisland.platform.X11InputRegion
 import io.github.solitaire.spwisland.platform.LinuxGlobalPointer
@@ -34,6 +35,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                    private val menuActions: IslandMenuActions? = null,
                    setSpectrumEnabled: (Boolean) -> Unit = {}) : AutoCloseable {
     private val spectrumCapture = WindowSpectrumCapture(setSpectrumEnabled)
+    private val bassMotion = IslandBassMotion()
     companion object {
         private const val HOVER_MARGIN = 18
         private const val STARTUP_RECOVERY_WINDOW_NS = 30_000_000_000L
@@ -277,7 +279,8 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         spectrumCapture.update(settings, snap.playing,
             if (visible && showContent) surface.hoverPose else IslandHoverMotion.Pose.HIDDEN, now,
             spoutActive = spoutActive)
-        val levels = if (!snap.playing || !settings.showsSpectrum || (!visible && !spoutActive)) silentBands
+        val vibrate = settings.vibrateOnBass
+        val levels = if (!snap.playing || (!settings.showsSpectrum && !vibrate) || (!visible && !spoutActive)) silentBands
             else when (performance.spectrumMode) {
                 SpectrumMode.LIVE -> if (spectrumFallback()) SyntheticSpectrum.levels(snap.positionMs) else spectrum()
                 SpectrumMode.SYNTHETIC -> SyntheticSpectrum.levels(snap.positionMs)
@@ -285,6 +288,7 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         // Before the desktop visibility early return: hidden, paused or full-screen policies do not stop OBS output.
         spout?.tick(settings, snap, levels, now)
         if (!visible) {
+            bassMotion.reset()
             panel.expanded = false
             panel.hoverSettled = false
             panel.cancelInteractions()
@@ -381,7 +385,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         val position = anchoredPosition(screen, device.iDstring, currentWidth, currentHeight)
         placementAnchor = position.second
         panel.anchor = placementAnchor
-        val main = IslandPlacement.bounds(screen, position.first,
+        val margin = if (vibrate) IslandBassMotion.margin(screen, settings.notch, currentWidth, currentHeight) else 0
+        val restArea = if (margin > 0) IslandBassMotion.workArea(screen, settings.notch, margin) else screen
+        val main = IslandPlacement.bounds(restArea, position.first,
             currentWidth, currentHeight, placementAnchor)
         // update() only consumes the screen-space contour while hover suppression can activate.
         val hoverRegion = if (autoHide && mouse != null) java.awt.geom.AffineTransform.getTranslateInstance(
@@ -410,7 +416,15 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         if (window.bounds != bounds) window.bounds = bounds
         if (resized) window.validate()
         surface.setSize(bounds.width, bounds.height)
-        panel.setBounds(islandBounds.x - bounds.x, islandBounds.y - bounds.y, islandBounds.width, islandBounds.height)
+        val pulse = if (vibrate && snap.playing && showContent && surface.hoverPose.fullyShown &&
+            !panel.expanded && controls == null && press == null && !dragging) {
+            val impact = levels.getOrElse(SpectrumSource.IMPACT) { 0f }
+            bassMotion.update(impact, dt).coerceAtMost(margin.toDouble())
+        } else {
+            bassMotion.reset()
+            0.0
+        }
+        panel.place(islandBounds, bounds, pulse)
         panel.prepareBuffers(window.graphicsConfiguration.defaultTransform)
         panel.hoverSettled = surface.hoverPose.fullyShown
         panel.updateProgressTransition(dt)
@@ -574,8 +588,6 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
 
     private fun anchoredPosition(screen: Rectangle, deviceId: String, width: Int, height: Int): Pair<Point, IslandAnchor> {
         val savedAnchor = settings.positionAnchor
-        val savedX = settings.positionX
-        val savedY = settings.positionY
         val topLeft = dragTopLeft
         val position = when {
             topLeft != null -> {
@@ -583,16 +595,12 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
                 val locked = dragAnchor ?: placementAnchor
                 IslandPlacement.anchorPoint(bounds, locked) to locked
             }
-            settings.screen == deviceId && savedAnchor != null && savedX != null && savedY != null ->
-                Point(savedX, savedY) to savedAnchor
-            else -> {
-                val centerX = settings.legacyCenterX?.takeIf { settings.screen == deviceId }
-                    ?: (screen.x + screen.width / 2)
-                val top = settings.legacyTop?.takeIf { settings.screen == deviceId } ?: screen.y
-                val legacyBounds = Rectangle(centerX - width / 2, top, width, height)
-                val automatic = IslandPlacement.automaticAnchor(screen, legacyBounds)
-                IslandPlacement.anchorPoint(legacyBounds, automatic) to automatic
+            settings.screen == deviceId && savedAnchor != null -> {
+                val x = settings.positionX ?: (screen.x + screen.width / 2)
+                val y = settings.positionY ?: screen.y
+                Point(x, y) to savedAnchor
             }
+            else -> Point(screen.x + screen.width / 2, screen.y) to IslandAnchor.TOP_CENTER
         }
         return if (settings.notch) IslandPlacement.attachToTop(screen, position.first, position.second) else position
     }

@@ -28,7 +28,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
                     when (section) {
                         MetadataLyricsView.STRUCTURED -> MetadataStructuredEditor(controller)
                         MetadataLyricsView.PREVIEW -> MetadataLyricsPreview(state)
-                        else -> MetadataTextArea(state.draft.lyrics, controller::lyrics, Modifier.fillMaxSize(),
+                        else -> LyricsSourceArea(state.draft.lyrics, controller::lyrics, Modifier.fillMaxSize(),
                             enabled = state.loaded != null && !state.busy, invalid = state.previewError != null,
                             placeholder = "粘贴 TTML、LRC、增强 LRC 或 SPL，也可以从搜索结果或歌词文件导入。")
                     }

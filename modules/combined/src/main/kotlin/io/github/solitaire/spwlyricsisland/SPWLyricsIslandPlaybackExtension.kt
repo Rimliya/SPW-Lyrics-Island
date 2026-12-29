@@ -15,13 +15,15 @@ class SPWLyricsIslandPlaybackExtension : PlaybackExtensionPoint {
     override fun onBeforeLoadLyrics(mediaItem: PlaybackExtensionPoint.MediaItem): String? {
         // The host may satisfy lyrics locally and never invoke the after-missing callback.
         TagPlaybackBridge.onTrackChanged(mediaItem)
-        island.onBeforeLoadLyrics(mediaItem)
-        return lyrics.onBeforeLoadLyrics(mediaItem)
+        return island.loadWithTimingHints {
+            island.onBeforeLoadLyrics(mediaItem)
+            lyrics.onBeforeLoadLyrics(mediaItem)
+        }
     }
 
     override fun onAfterLoadLyrics(mediaItem: PlaybackExtensionPoint.MediaItem): String? {
         TagPlaybackBridge.onTrackChanged(mediaItem)
-        return lyrics.onAfterLoadLyrics(mediaItem)
+        return island.loadWithTimingHints { lyrics.onAfterLoadLyrics(mediaItem) }
     }
 
     override fun onStateChanged(state: PlaybackExtensionPoint.State) {
@@ -39,6 +41,7 @@ class SPWLyricsIslandPlaybackExtension : PlaybackExtensionPoint {
     }
 
     override fun onSeekTo(position: Long) {
+        lyrics.onSeekTo(position)
         island.onSeekTo(position)
         TagPlaybackBridge.onPosition(position)
     }

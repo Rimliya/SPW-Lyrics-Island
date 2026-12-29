@@ -4,6 +4,7 @@ package io.github.solitaire.spwisland.ui
 import io.github.solitaire.spwisland.core.IslandAnchor
 import io.github.solitaire.spwisland.core.IslandSettings
 import io.github.solitaire.spwisland.core.VerticalAnchor
+import io.github.solitaire.spwisland.core.vibrateOnBass
 import java.awt.Rectangle
 
 /** Grow immediately; reclaim a materially oversized backing canvas only after a settled interval. */
@@ -32,6 +33,7 @@ internal class IslandCanvasCapacity(private val shrinkDelayNs: Long = 2_000_000_
               current: Rectangle?, now: Long, settled: Boolean): Rectangle {
         val queue = settings.controlPlaybackQueue
         val padding = IslandHoverGeometry.padding(main.width, main.height, settings.notch)
+        if (settings.vibrateOnBass) IslandBassMotion.reserve(padding, settings.notch)
         fun padded(rect: Rectangle) = Rectangle(rect.x - padding.left, rect.y - padding.top,
             rect.width + padding.left + padding.right, rect.height + padding.top + padding.bottom).intersection(screen)
         val visible = padded(island)
@@ -47,6 +49,7 @@ internal class IslandCanvasCapacity(private val shrinkDelayNs: Long = 2_000_000_
             else maxOf(lyricHeight, reservedLyricsHeight + ControlIsland.EXTENT)
         val minHeight = maxOf(contentHeight, settings.fontSize * 4 + ControlIsland.EXTENT + 60)
         val margins = IslandHoverGeometry.padding(maxOf(minWidth, main.width), minHeight, settings.notch)
+        if (settings.vibrateOnBass) IslandBassMotion.reserve(margins, settings.notch)
         update(maxOf(minWidth + margins.left + margins.right, placement.width),
             maxOf(minHeight + margins.top + margins.bottom, placement.height), now, settled)
 

@@ -55,6 +55,7 @@ data class IslandSettings(
     val spectrumManualColor: String = "",
     val spectrumStyle: SpectrumStyle = SpectrumStyle.SOLID,
     val spectrumRounded: Boolean = true,
+    val bassVibration: Boolean = false,
     val spectrumOpacity: Int = 100,
     val clock24Hour: Boolean = true,
     val clockStyle: ClockStyle = ClockStyle.DOT_MATRIX,
@@ -75,9 +76,7 @@ data class IslandSettings(
     val screen: String = "",
     val positionX: Int? = null,
     val positionY: Int? = null,
-    val positionAnchor: IslandAnchor? = null,
-    val legacyCenterX: Int? = null,
-    val legacyTop: Int? = null
+    val positionAnchor: IslandAnchor? = null
 ) : java.io.Serializable {
     /** Notch motion, placement and occlusion still branch on this boolean. */
     val notch: Boolean get() = shape == IslandShape.NOTCH
@@ -93,6 +92,15 @@ data class IslandSettings(
 interface SettingsStore {
     fun read(): IslandSettings
     fun set(key: String, value: Any)
+    fun setClickThrough(enabled: Boolean) {
+        set("click_through", enabled)
+        if (!enabled) set("auto_hide_on_hover", false)
+    }
+    fun recoverIsland() {
+        set("enabled", true)
+        setClickThrough(false)
+        resetPosition()
+    }
     fun setFont(family: String, weight: LyricFontWeight) {
         set("font_family", family)
         set("font_weight", weight.storageName)

@@ -105,15 +105,9 @@ internal class ExternalPlaybackSession(
         val revision = lyrics?.revision ?: -1L
         if (revision != lyricsRevision || next.durationMs != previous?.durationMs) {
             lyricsRevision = revision
-            val offset = lyrics?.offsetMs ?: 0
-            val lines = if (lyrics == null || lyrics.format == "empty") emptyList() else
-                ExternalSplReader.read(lyrics.spl, next.durationMs).map { line ->
-                    LyricLine((line.startMs + offset).coerceAtLeast(0), (line.endMs + offset).coerceAtLeast(0),
-                        line.text, line.translation.takeIf(String::isNotBlank), line.words.map {
-                            Word((it.startMs + offset).coerceAtLeast(0), (it.endMs + offset).coerceAtLeast(0), it.text)
-                        })
-                }
-            timeline.lyricsChanged(lines)
+            val lines = if (lyrics == null || lyrics.format == "empty") emptyList()
+                else LyricsTimingHints.external(lyrics, next.durationMs)
+            timeline.lyricsChanged(lines, inferEnds = false)
         }
     }
 

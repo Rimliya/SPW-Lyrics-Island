@@ -2,9 +2,9 @@
 
 ## 同步三个上游
 
-合并版在 fork subtree 上选择性移植补丁。先核对 [1.12.1 审阅记录](upstream-review-20261222.md)中的审阅终点和实际选入范围，再从当前定制分支建立备份和工作分支。下面的脚本仅同步 fork 快照，GaBoron 上游的改动仍需单独审阅和适配。
+合并版在 fork subtree 上选择性移植补丁。先核对 [1.13.0-test.1 审阅记录](upstream-review-20261230.md)中的审阅终点和实际选入范围，再从当前定制分支建立备份和工作分支。下面的脚本仅同步 fork 快照，GaBoron 上游的改动仍需单独审阅和适配。
 
-历史记录可查阅 [1.12.0-test.2](upstream-review-20261220.md)、[1.12.0-test.1](upstream-review-20261219.md)、[1.11.2](upstream-review-1.11.2.md)、[1.11.0-test.3](upstream-review-20261216.md) 和 [1.10.0](upstream-review-20261110.md)。
+历史记录可查阅 [1.12.2](upstream-review-20261225.md)、[1.12.1](upstream-review-20261222.md)、[1.12.0-test.2](upstream-review-20261220.md)、[1.12.0-test.1](upstream-review-20261219.md)、[1.11.2](upstream-review-1.11.2.md)、[1.11.0-test.3](upstream-review-20261216.md) 和 [1.10.0](upstream-review-20261110.md)。
 
 ```powershell
 ./scripts/sync-upstreams.ps1
@@ -30,7 +30,7 @@ git subtree pull --prefix modules/tag-workbench https://github.com/Rimliya/SPW-T
 同步后更新 `README.md` 的“来源版本”表，并运行：
 
 ```powershell
-./gradlew --no-daemon --stacktrace test combinedChecks plugin spoutChecks
+./gradlew --no-daemon --stacktrace test combinedChecks plugin spoutChecks spoutLifecycle
 ./scripts/verify-spmod.ps1
 ```
 

@@ -15,11 +15,11 @@ internal data class IslandGpuFrame(
     val progressMode: BackgroundProgressMode, val progressOpacity: Double,
     val info: ShapedText?, val infoText: String?, val controls: List<Control>, val progress: PlaybackProgress.Presentation?,
     val progressBounds: Rectangle?, val hoverPose: IslandHoverMotion.Pose, val surfaceX: Int, val surfaceY: Int,
-    val queue: QueueContent? = null, val nativeBlur: Boolean = false
+    val queue: QueueContent? = null, val nativeBlur: Boolean = false, val outlineInset: Double = 0.0
 ) {
     fun hoverGeometry(previous: IslandHoverGeometry.Frame? = null) = IslandHoverGeometry.frame(controlIsland?.main?.width ?: width,
         controlIsland?.main?.height ?: height, settings.shape, settings.cornerRoundness,
-        settings.squircle, hoverPose, previous, controlIsland)
+        settings.squircle, hoverPose, previous, controlIsland, outlineInset)
 
     data class Control(val bounds: Rectangle, val icon: PlaybackIcon, val color: Int, val pressed: Boolean)
 }

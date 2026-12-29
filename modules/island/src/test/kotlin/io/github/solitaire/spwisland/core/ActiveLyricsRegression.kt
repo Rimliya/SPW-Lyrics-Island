@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 internal fun checkActiveLyrics() {
     val selector = ActiveLyrics()
-    fun row(start: Long, end: Long, text: String) = LyricLine(start, end, text, null, emptyList())
+    fun row(start: Long, end: Long, text: String) = LyricLine(start, end, text, null, emptyList(), hasExplicitEnd = true)
     val lead = row(100, 900, "lead")
     val short = row(300, 400, "short")
     val duet = row(300, 600, "duet")

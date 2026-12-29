@@ -17,7 +17,9 @@ internal class TrackMetadataLoader(
     private val performance: () -> PerformanceProfile = { PerformanceProfile.STANDARD },
     private val enabled: () -> Boolean = { true },
 ) : AutoCloseable {
-    private val executor = DiagnosticExecutors.scheduled(IslandLog.threads("SPW Island track metadata"))
+    private val executor = DiagnosticExecutors.scheduled(IslandLog.threads("SPW Island track metadata")).apply {
+        removeOnCancelPolicy = true
+    }
     private var pending: Future<*>? = null
     private var token: Long? = null
     private var recoveryGeneration: Long? = null

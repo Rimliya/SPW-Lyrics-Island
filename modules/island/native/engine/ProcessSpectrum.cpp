@@ -138,10 +138,17 @@ Java_io_github_solitaire_spwisland_platform_ProcessSpectrum_start(JNIEnv* env, j
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_solitaire_spwisland_platform_ProcessSpectrum_read(JNIEnv* env, jobject, jlong handle, jfloatArray output) {
     try {
-        if (env->GetArrayLength(output) != 4) throw_hresult(E_INVALIDARG);
+        const auto length = env->GetArrayLength(output);
+        if (length != 4 && length != 5) throw_hresult(E_INVALIDARG);
         audio::Bands levels{};
-        if (!reinterpret_cast<Session*>(handle)->read(levels)) return JNI_FALSE;
+        auto& session = *reinterpret_cast<Session*>(handle);
+        session.analyzer.setImpactEnabled(length == 5);
+        if (!session.read(levels)) return JNI_FALSE;
         env->SetFloatArrayRegion(output, 0, 4, levels.data());
+        if (length == 5) {
+            const float impact = session.analyzer.takeImpact();
+            env->SetFloatArrayRegion(output, 4, 1, &impact);
+        }
         return JNI_TRUE;
     } catch (...) {
         failure(env, "read");

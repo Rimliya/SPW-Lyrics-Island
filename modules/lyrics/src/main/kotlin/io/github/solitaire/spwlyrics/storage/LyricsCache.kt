@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.FileTime
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -75,6 +77,13 @@ interface LyricsCache {
     fun putOverride(query: TrackQuery, override: ManualOverride)
     fun removeOverride(query: TrackQuery)
 
+    /** Publish the selection only after its dependent files have been stored. */
+    fun replaceSelection(query: TrackQuery, choice: ManualOverride?, lyrics: CachedLyrics? = null) {
+        if (choice == null) removeOverride(query) else putOverride(query, choice)
+        clearSavedLyrics(query)
+        if (lyrics != null) putLyrics(query, lyrics) else if (choice == null) removeLyrics(query)
+    }
+
     fun getSelection(query: TrackQuery): ManualOverride? =
         getOverride(savedLyricsQuery(query))?.takeIf { it.local && it.embedded } ?: getOverride(query)
 
@@ -136,16 +145,18 @@ class FileLyricsCache(
     override fun putLyrics(query: TrackQuery, lyrics: CachedLyrics) {
         val key = query.key
         synchronized(trackLock(key)) {
-            synchronized(memory) { memory[key] = lyrics }
             write(layout.lyrics(query), json.encodeToString(lyrics))
+            synchronized(memory) { memory[key] = lyrics }
         }
     }
 
     override fun removeLyrics(query: TrackQuery) {
         val key = query.key
         synchronized(trackLock(key)) {
+            val path = layout.lyrics(query)
+            if (Files.isDirectory(path, NOFOLLOW_LINKS)) throw IOException("歌词缓存路径已被文件夹占用。")
+            Files.deleteIfExists(path)
             synchronized(memory) { memory.remove(key) }
-            Files.deleteIfExists(layout.lyrics(query))
         }
     }
 
@@ -161,35 +172,89 @@ class FileLyricsCache(
             true
         }
 
-    override fun getOverride(query: TrackQuery): ManualOverride? {
+    // Serialize path-only records and track selections together. Never acquire a track lock inside
+    // an override read: validation already holds the track lock and can inspect a different path key.
+    override fun getSelection(query: TrackQuery): ManualOverride? =
+        synchronized(overrides) { super.getSelection(query) }
+
+    override fun getOverride(query: TrackQuery): ManualOverride? = synchronized(overrides) {
         val path = layout.override(query)
         val key = OverrideKey(query.key, stamp(path))
-        synchronized(overrides) { if (overrides.containsKey(key)) return overrides[key] }
-        return synchronized(trackLock(query.key)) {
-            synchronized(overrides) { if (overrides.containsKey(key)) return overrides[key] }
-            val stored = read(path)
-                ?.let { runCatching { json.decodeFromString<ManualOverride>(it) }.getOrNull() }
-                ?.takeIf { it.modelVersion == MANUAL_OVERRIDE_MODEL_VERSION }
-            synchronized(overrides) { overrides[key] = stored }
-            stored
-        }
+        if (overrides.containsKey(key)) return@synchronized overrides[key]
+        val stored = read(path)?.let(::decodeOverride)
+        overrides[key] = stored
+        stored
     }
 
-    override fun putOverride(query: TrackQuery, override: ManualOverride) {
-        val key = query.key
-        synchronized(trackLock(key)) {
-            write(layout.override(query), json.encodeToString(override))
-            invalidateOverrides(query)
-            synchronized(memory) { memory.remove(key) }
-        }
+    private fun decodeOverride(text: String): ManualOverride? =
+        runCatching { json.decodeFromString<ManualOverride>(text) }.getOrNull()
+            ?.takeIf { it.modelVersion == MANUAL_OVERRIDE_MODEL_VERSION }
+
+    private data class Record(val path: Path, val text: String?, val choice: ManualOverride?)
+
+    /** Fail before writing if an existing manual choice cannot be understood or safely replaced. */
+    private fun existing(query: TrackQuery): Record {
+        val path = layout.override(query)
+        if (Files.notExists(path, NOFOLLOW_LINKS)) return Record(path, null, null)
+        val text = if (Files.isRegularFile(path, NOFOLLOW_LINKS)) read(path) else null
+        val choice = text?.let(::decodeOverride)
+            ?: throw IOException("无法读取手动匹配记录，已保留原文件。请检查文件内容和版本。")
+        return Record(path, text, choice)
     }
 
-    override fun removeOverride(query: TrackQuery) {
+    private fun store(path: Path, text: String?) {
+        if (text == null) Files.deleteIfExists(path) else write(path, text)
+    }
+
+    override fun putOverride(query: TrackQuery, override: ManualOverride) =
+        changeSelection(query, override, clearSaved = false)
+
+    override fun removeOverride(query: TrackQuery) = changeSelection(query, null, clearSaved = false)
+
+    override fun replaceSelection(query: TrackQuery, choice: ManualOverride?, lyrics: CachedLyrics?) =
+        changeSelection(query, choice, clearSaved = true, lyrics)
+
+    private fun changeSelection(query: TrackQuery, choice: ManualOverride?, clearSaved: Boolean,
+                                lyrics: CachedLyrics? = null) {
         val key = query.key
         synchronized(trackLock(key)) {
-            Files.deleteIfExists(layout.override(query))
-            invalidateOverrides(query)
-            synchronized(memory) { memory.remove(key) }
+            synchronized(overrides) {
+                val primary = existing(query)
+                val savedQuery = savedLyricsQuery(query)
+                val saved = if (clearSaved && key != savedQuery.key)
+                    existing(savedQuery).takeIf { it.choice?.embedded == true } else null
+                val updates = buildList {
+                    add(primary to choice?.let { json.encodeToString(it) })
+                    if (saved != null) add(saved to json.encodeToString(ManualOverride(local = false)))
+                }.filter { (record, next) -> record.text != next }
+                var completed = 0
+                try {
+                    for ((record, next) in updates) {
+                        store(record.path, next)
+                        completed++
+                    }
+                    when {
+                        lyrics != null -> putLyrics(query, lyrics)
+                        clearSaved && choice == null -> removeLyrics(query)
+                        else -> synchronized(memory) { memory.remove(key) }
+                    }
+                } catch (failure: Exception) {
+                    // Roll back only our own writes, never overwrite an intervening external edit.
+                    for ((record, next) in updates.take(completed).asReversed()) {
+                        try {
+                            val unchanged = if (next == null) Files.notExists(record.path, NOFOLLOW_LINKS)
+                                else read(record.path) == next
+                            if (unchanged) store(record.path, record.text)
+                        } catch (rollback: Exception) {
+                            failure.addSuppressed(rollback)
+                        }
+                    }
+                    throw failure
+                } finally {
+                    invalidateOverrides(query)
+                    if (saved != null) invalidateOverrides(savedQuery)
+                }
+            }
         }
     }
 
@@ -239,7 +304,7 @@ class FileLyricsCache(
     private fun stamp(path: Path): FileStamp? = runCatching {
         Files.readAttributes(path, BasicFileAttributes::class.java)
             .takeIf { it.isRegularFile }
-            ?.let { FileStamp(it.size(), it.lastModifiedTime().toMillis()) }
+            ?.let { FileStamp(it.size(), it.lastModifiedTime(), it.fileKey()) }
     }.getOrNull()
 
     private fun trackLock(key: String): Any = trackLocks[(key.hashCode() and Int.MAX_VALUE) % trackLocks.size]
@@ -261,15 +326,19 @@ class FileLyricsCache(
     private fun write(path: Path, content: String) {
         Files.createDirectories(path.parent)
         val temporary = Files.createTempFile(path.parent, path.fileName.toString(), ".tmp")
-        Files.writeString(temporary, content, StandardCharsets.UTF_8)
         try {
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            Files.writeString(temporary, content, StandardCharsets.UTF_8)
+            try {
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 
-    private data class FileStamp(val size: Long, val modifiedMs: Long)
+    private data class FileStamp(val size: Long, val modified: FileTime, val fileKey: Any?)
     private data class OverrideKey(val query: String, val stamp: FileStamp?)
 
 }

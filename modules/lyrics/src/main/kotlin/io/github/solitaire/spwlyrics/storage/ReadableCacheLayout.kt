@@ -14,7 +14,7 @@ internal class ReadableCacheLayout(private val root: Path) {
         Files.createDirectories(lyricsDirectory)
         Files.createDirectories(overridesDirectory)
         purgeLegacyFiles("lyrics-*.json")
-        purgeLegacyFiles("override-*.json")
+        // Old manual selections are user data. Leave them available for rollback or import.
         writeInstructions()
     }
 

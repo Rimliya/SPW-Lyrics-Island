@@ -17,6 +17,7 @@ import io.github.solitaire.spwlyrics.domain.LyricsSource
 internal class LocalTtmlLyricsLoader(
     private val conversion: LocalLyricsConversion = LocalLyricsConversion(),
     private val readEmbedded: (Path) -> String? = ::readEmbeddedLyrics,
+    private val respectHostOrder: Boolean = false,
 ) {
     private data class Stamp(val size: Long, val modified: FileTime)
     private class Snapshot(val stamps: List<Stamp?>, val document: LyricsDocument?, val raw: String?) {
@@ -50,11 +51,28 @@ internal class LocalTtmlLyricsLoader(
         val lrc = audio.resolveSibling("$stem.lrc")
         val ttml = audio.resolveSibling("$stem.ttml")
         val observed = AudioFileTransactions.generation
-        val stamps = listOf(audio, lrc, ttml).map(::stamp)
+        val files = when {
+            embeddedOnly -> emptyList()
+            respectHostOrder -> listOf(lrc, ttml, audio.resolveSibling("$stem.spl"))
+            else -> listOf(lrc, ttml)
+        }
+        val stamps = (listOf(audio) + files).map(::stamp)
         if (stamps.first() == null) return null
         synchronized(snapshots) { snapshots[key]?.takeIf { it.stamps == stamps }?.let { return it } }
         val raw = when {
             embeddedOnly -> readEmbedded(audio)
+            respectHostOrder -> {
+                // A sidecar and an embedded lyric can both be present. Never guess which SPW selected.
+                val sidecars = files.filterIndexed { i, _ -> stamps[i + 1] != null }
+                if (sidecars.size > 1) null else {
+                    val embedded = readEmbedded(audio)?.takeIf(String::isNotBlank)
+                    when {
+                        sidecars.isEmpty() -> embedded
+                        embedded == null -> readSidecar(sidecars.single())
+                        else -> null
+                    }
+                }
+            }
             stamps[1] != null -> readSidecar(lrc)
             else -> readEmbedded(audio) ?: readSidecar(ttml)
         }

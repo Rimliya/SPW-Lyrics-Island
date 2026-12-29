@@ -22,14 +22,19 @@ internal class RemoteSettingsStore(private val send: (String, List<String>) -> L
     }
     override fun set(key: String, value: Any) = edit("set", listOf(key,
         if (value is Boolean) "boolean" else "string", value.toString())) { it.withSetting(key, value) }
+    override fun setClickThrough(enabled: Boolean) = edit("clickThrough", listOf(enabled.toString())) {
+        it.copy(clickThrough = enabled, autoHideOnHover = enabled && it.autoHideOnHover)
+    }
+    override fun recoverIsland() = edit("recover") {
+        it.copy(enabled = true, clickThrough = false, autoHideOnHover = false,
+            screen = "", positionX = null, positionY = null, positionAnchor = null)
+    }
     override fun savePosition(screen: String, x: Int, y: Int, anchor: IslandAnchor) =
         edit("position", listOf(screen, x.toString(), y.toString(), anchor.storageName)) {
-            it.copy(screen = screen, positionX = x, positionY = y, positionAnchor = anchor,
-                legacyCenterX = null, legacyTop = null)
+            it.copy(screen = screen, positionX = x, positionY = y, positionAnchor = anchor)
         }
     override fun resetPosition() = edit("reset") {
-        it.copy(screen = "", positionX = null, positionY = null, positionAnchor = null,
-            legacyCenterX = null, legacyTop = null)
+        it.copy(screen = "", positionX = null, positionY = null, positionAnchor = null)
     }
     override fun resetAll() = edit("reset_all") { IslandSettings(hideFullscreen = false) }
 }

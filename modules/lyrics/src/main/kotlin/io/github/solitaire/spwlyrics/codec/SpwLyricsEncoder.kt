@@ -10,6 +10,21 @@ import java.util.Locale
 object SpwLyricsEncoder {
     const val VERSION = 12
 
+    /** Only the host that owns a native lyrics clock accepts TTML directly.
+     * External providers still receive separate XML, SPL and offset fields. */
+    internal fun playbackText(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String?,
+                              nativeTtml: Boolean): String {
+        if (source.isInstrumental || source.lines.isEmpty()) return ""
+        if (nativeTtml) source.rawTtml?.takeIf(String::isNotBlank)?.let { raw ->
+            try {
+                return LyricsTimingOffset.playbackTtml(raw, delayMs)
+            } catch (_: Exception) {
+                // A cached XML copy may be unusable. The validated line data can still play.
+            }
+        }
+        return playbackSpl(source, delayMs, durationMs, encoded)
+    }
+
     /** SPW builds the Together snapshot from the parsed playback document, even when AMLL accepts TTML. */
     internal fun playbackSpl(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String? = null): String {
         val text = if (delayMs == 0 && encoded != null) encoded else encode(source, delayMs)

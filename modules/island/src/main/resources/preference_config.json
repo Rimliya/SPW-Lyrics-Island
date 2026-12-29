@@ -447,6 +447,13 @@
           "summary": "频谱只使用右侧四柱或右侧五柱布局；底部布局在歌词区底边绘制。"
         },
         {
+          "type": "switch",
+          "key": "bass_vibration",
+          "title": "词岛振动",
+          "default_value": false,
+          "summary": "桌面词岛轮廓随低频强拍向外扩张并回弹，歌词和 Spout2 画面保持稳定。隐藏频谱时仍分析椒盐音乐的进程音频，低性能模式下停用。"
+        },
+        {
           "type": "list",
           "key": "spectrum_layout",
           "title": "频谱布局",

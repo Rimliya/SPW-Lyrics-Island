@@ -24,7 +24,10 @@ object WordGeometry {
     private var queueFullCount = 0L
     private var lastQueueFullReport = 0L
     private const val QUEUE_FULL_LOG_INTERVAL_NS = 60_000_000_000L
-    private data class Key(val shaped: ShapedText, val words: List<Word>)
+    private data class Key(val shaped: ShapedText, val words: List<Word>) {
+        // Shaping identifies the line in most cases. Equality still checks alternate timings.
+        override fun hashCode() = shaped.hashCode()
+    }
     private val worker = DiagnosticExecutors.pool(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32),
         { task -> Thread(task, "island-word-geometry").apply { isDaemon = true; uncaughtExceptionHandler = IslandLog.uncaught("WordGeometry") } },
         ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
@@ -71,12 +74,14 @@ object WordGeometry {
         var count = 0
         return words.map { word ->
             val end = (offset + word.text.length).coerceAtMost(text.length)
-            val bounds = shaped.layout.getLogicalHighlightShape(offset, end).bounds2D
+            val start = offset
+            val bounds = shaped.layout.getLogicalHighlightShape(start, end).bounds2D
             val clusters = mutableListOf<Cluster>()
             while (offset < end) {
                 if (++count > MAX_CELLS || Thread.currentThread().isInterrupted) return null
                 val next = minOf(breaks.following(offset).takeUnless { it == BreakIterator.DONE } ?: end, end)
-                val clusterBounds = shaped.layout.getLogicalHighlightShape(offset, next).bounds2D
+                val clusterBounds = if (offset == start && next == end) bounds
+                    else shaped.layout.getLogicalHighlightShape(offset, next).bounds2D
                 val minX = if (offset == 0) minOf(clusterBounds.x, shaped.left.toDouble()) else clusterBounds.x
                 val maxX = if (next == shaped.layout.characterCount) maxOf(clusterBounds.maxX, shaped.right.toDouble()) else clusterBounds.maxX
                 val clip = Rectangle2D.Double(minX, shaped.top.toDouble() - 1, maxX - minX, shaped.height.toDouble() + 2)

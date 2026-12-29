@@ -34,13 +34,14 @@ internal class JmxTtmlReceiver(
     }
 
     override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean =
-        (query.path.isNotBlank() || query.trackId.isNotBlank()) && state() != null && server.invoke(
+        !query.isExternalPlayback && (query.path.isNotBlank() || query.trackId.isNotBlank()) &&
+            state() != null && server.invoke(
             NAME, "submitTtml", arrayOf<Any>(query.trackId, query.path, rawTtml, offsetMs),
             arrayOf("java.lang.String", "java.lang.String", "java.lang.String", "long"),
         ) == true
 
     override fun select(query: TrackQuery, rawTtml: String?, offsetMs: Long): Boolean {
-        if ((query.path.isBlank() && query.trackId.isBlank()) || state() == null) return false
+        if (query.isExternalPlayback || (query.path.isBlank() && query.trackId.isBlank()) || state() == null) return false
         // The optional selection operation preserves protocol-1 compatibility with older receivers.
         if (server.getMBeanInfo(NAME).operations.any { it.name == "selectLyrics" }) return server.invoke(
             NAME, "selectLyrics", arrayOf<Any>(query.trackId, query.path, rawTtml.orEmpty(), offsetMs),

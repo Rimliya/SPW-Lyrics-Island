@@ -10,7 +10,7 @@ class IslandLyricsLayout private constructor(snapshot: PlaybackSnapshot, private
                                              selectedLines: List<LyricLine>) {
     val blocks = selectedLines
         .map { IslandTextBlock(snapshot, settings, it) }
-        .ifEmpty { listOf(IslandTextBlock(snapshot, settings)) }
+        .ifEmpty { listOf(IslandTextBlock(snapshot, settings, null)) }
     private val rowGap = if (blocks.size > 1) maxOf(8f, settings.fontSize * .36f) else 0f
     private val contentHeight = blocks.sumOf { it.height.toDouble() }.toFloat() + rowGap * (blocks.size - 1)
     private val contentLayout = IslandContentLayout.from(
@@ -65,7 +65,8 @@ class IslandLyricsLayout private constructor(snapshot: PlaybackSnapshot, private
             // The preparation worker also uses this cache. Publish the key and measured layout
             // together, so steady frames need neither the LRU lock nor a hash of every timed word.
             val line = snapshot.line
-            val selected = if (lines.isEmpty() && line != null) listOf(line) else lines
+            // Empty selection from a document can mean the last line expired.
+            val selected = if (lines.isEmpty() && snapshot.lyrics.isEmpty() && line != null) listOf(line) else lines
             val title = snapshot.track?.title
             val timing = snapshot.usesWordTiming
             recent?.let { hit ->
