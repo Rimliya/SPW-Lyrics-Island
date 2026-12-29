@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.solitaire.spwisland.host
 
+import io.github.solitaire.spwisland.core.ActiveLyrics
 import io.github.solitaire.spwisland.core.LyricLine
+import io.github.solitaire.spwisland.core.PlaybackTimeline
+import io.github.solitaire.spwisland.core.Track
 import io.github.solitaire.spwisland.core.Word
 import org.junit.jupiter.api.Test
 
@@ -28,6 +31,38 @@ class LyricsTimingHintsTest {
         check(LyricsTimingHints.parse(xml(line + line))?.refine(host) === host)
         val withoutEnd = """<p begin="1s">A B<span role="x-translation">丁</span></p>"""
         check(LyricsTimingHints.parse(xml(withoutEnd))?.refine(host)?.translation == "丁")
+    }
+
+    @Test fun declaredEndsReplaceHostPaddingButMissingOrAmbiguousEndsKeepHostTiming() {
+        val padded = host.copy(endMs = 14_000, hasExplicitEnd = false)
+        val refined = checkNotNull(LyricsTimingHints.parse(xml(line))).refine(padded)
+        check(refined.endMs == 3000L && refined.hasExplicitEnd && refined.hasTtmlEnd)
+        val noEnd = """<p begin="1s">A B</p>"""
+        check(checkNotNull(LyricsTimingHints.parse(xml(noEnd))).refine(padded) === padded)
+        check(checkNotNull(LyricsTimingHints.parse(xml(line + noEnd))).refine(padded) === padded)
+        val data = ExternalLyrics("ttml", xml(line), "[00:01.000]A B", 500, 1)
+        val external = LyricsTimingHints.external(data, 14_000).single()
+        check(external.startMs == 1500L && external.endMs == 3500L && external.hasExplicitEnd)
+    }
+
+    @Test fun contiguousTtmlEndsSurviveLrcInferenceAndMatchIndividualCallbacks() {
+        val content = """<p begin="1s" end="11s">A</p><p begin="11s" end="22s">B</p><p begin="22s" end="23s">C</p>"""
+        val hints = checkNotNull(LyricsTimingHints.parse(xml(content)))
+        val raw = listOf(1000L to 11000L, 11000L to 22000L, 22000L to 60000L).mapIndexed { i, pair ->
+            LyricLine(pair.first, pair.second, ('A' + i).toString(), null, emptyList())
+        }
+        val timeline = PlaybackTimeline { 0L }
+        timeline.trackChanged(Track("Title", "Artist", ""))
+        timeline.playingChanged(true)
+        timeline.lyricsChanged(raw.map(hints::refine))
+        timeline.lineChanged(hints.refine(raw.first()))
+        val initial = timeline.snapshot()
+        check(initial.lyrics.all { it.hasExplicitEnd && it.hasTtmlEnd })
+        check(ActiveLyrics().select(initial.copy(positionMs = 6000), true).single().text == "A")
+        timeline.lineChanged(hints.refine(raw.last()))
+        val last = timeline.snapshot()
+        check(last.line?.endMs == 23000L)
+        check(ActiveLyrics().select(last.copy(positionMs = 24000), true).isEmpty())
     }
 
     @Test fun malformedOrExcessivelyDeepInputNeverOverridesTheHost() {

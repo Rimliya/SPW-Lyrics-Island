@@ -13,6 +13,8 @@ data class LyricLine @JvmOverloads constructor(
     val startMs: Long, val endMs: Long, val text: String,
     val translation: String?, val words: List<Word>,
     val hasExplicitEnd: Boolean = endMs > startMs,
+    // Contiguous TTML rows can look just like LRC rows with inferred end times.
+    val hasTtmlEnd: Boolean = false,
 ) : java.io.Serializable {
     // Keep every trustworthy cell, including a single cell spanning the full line. Whether those
     // cells represent line or word timing can only be decided from the complete song.

@@ -20,8 +20,15 @@ internal class LyricsTimingHints private constructor(tracks: List<TtmlTimingRead
         val aligned = align(line.text, match.line.words)
         val words = if (aligned.isNotEmpty() && aligned.zipWithNext().all { (a, b) -> a.startMs <= b.startMs })
             aligned else line.words
-        return if (translation == line.translation && words == line.words) line
-            else line.copy(translation = translation, words = words)
+        val end = match.line.endMs.takeIf { it > line.startMs }
+        if (end == null && translation == line.translation && words == line.words) return line
+        return line.copy(
+            endMs = end ?: line.endMs,
+            translation = translation,
+            words = words,
+            hasExplicitEnd = end != null || line.hasExplicitEnd,
+            hasTtmlEnd = end != null || line.hasTtmlEnd,
+        )
     }
 
     companion object {

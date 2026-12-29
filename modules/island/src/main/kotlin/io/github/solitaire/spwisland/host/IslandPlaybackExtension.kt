@@ -45,16 +45,18 @@ class IslandPlaybackExtension : PlaybackExtensionPoint {
         callback("seek") { IslandPlugin.playback.seek(position) }
     }
     override fun onLyricsLineUpdated(lyricsLine: PlaybackExtensionPoint.LyricsLine?) {
-        callback("lyric_line") { IslandPlugin.playback.lineChanged(lyricsLine?.toLyricLine()) }
+        callback("lyric_line") {
+            // A line callback and its document must use the same (start, end, text) identity.
+            val current = hints
+            val line = lyricsLine?.toLyricLine(current.value)
+            if (hints === current) IslandPlugin.playback.lineChanged(line)
+        }
     }
     override fun onLyricsLinesUpdated(lyricsLines: List<PlaybackExtensionPoint.LyricsLine>) {
         callback("lyric_document") {
             val current = hints
             val snapshot = current.value
-            val rows = lyricsLines.map {
-                val line = it.toLyricLine()
-                snapshot?.refine(line) ?: line
-            }
+            val rows = lyricsLines.map { it.toLyricLine(snapshot) }
             if (hints === current) IslandPlugin.playback.lyricsChanged(rows)
         }
     }
@@ -65,7 +67,9 @@ class IslandPlaybackExtension : PlaybackExtensionPoint {
     }
 }
 
-private fun PlaybackExtensionPoint.LyricsLine.toLyricLine() =
-    LyricLine(startTime, maxOf(startTime, endTime), pureMainText, pureSubText,
+private fun PlaybackExtensionPoint.LyricsLine.toLyricLine(hints: LyricsTimingHints?): LyricLine {
+    val line = LyricLine(startTime, maxOf(startTime, endTime), pureMainText, pureSubText,
         lyricsCells.map { Word(it.startTime, it.endTime, it.text) },
         hasExplicitEnd = endTime > startTime)
+    return hints?.refine(line) ?: line
+}

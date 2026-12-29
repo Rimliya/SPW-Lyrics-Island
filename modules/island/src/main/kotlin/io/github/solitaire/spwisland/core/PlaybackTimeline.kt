@@ -152,7 +152,7 @@ class PlaybackTimeline(nanoTime: () -> Long = System::nanoTime) : PlaybackSource
         // Host LRC parsers commonly fill endMs with the next line's startMs when the source has no
         // explicit end timestamps. Detect that zero-gap, line-only pattern so the 4s fallback applies.
         private fun markSynthesizedEnds(lines: List<LyricLine>): List<LyricLine> {
-            if (lines.any { it.hasWordTimingEvidence }) return lines
+            if (lines.any { it.hasTtmlEnd || it.hasWordTimingEvidence }) return lines
             val distinctStarts = lines.map { it.startMs }.distinct().sorted()
             if (distinctStarts.size < 3) return lines
             val nextStart = distinctStarts.zipWithNext().toMap()
