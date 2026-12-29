@@ -53,6 +53,8 @@ class LyricsLoadCoordinator(
     private val selectionLock = Any()
     private var playbackRendering: PlaybackRendering? = null
     private var selectionRevision = 0L
+    // Independently order host reads without invalidating a user's pending manual selection.
+    private var latestLoad: Any? = null
     @Volatile private var closed = false
     private val renderCacheLock = Any()
     private var renderedDocument: LyricsDocument? = null
@@ -99,8 +101,10 @@ class LyricsLoadCoordinator(
         localTtml: (() -> LyricsDocument?)? = null,
         localEmbedded: (() -> LyricsDocument?)? = null,
     ): String? {
+        val request = Any()
         val expectedRevision = synchronized(selectionLock) {
             if (closed) return null
+            latestLoad = request
             val previous = current.getAndSet(query)
             val externalChanged = query.isExternalPlayback && previous != query
             if (previous?.key != query.key || externalChanged) {
@@ -110,7 +114,7 @@ class LyricsLoadCoordinator(
             }
             selectionRevision
         }
-        fun valid() = !closed && isCurrent(query) && selectionRevision == expectedRevision
+        fun valid() = !closed && latestLoad === request && isCurrent(query) && selectionRevision == expectedRevision
         val override = cache.getSelection(query)
         if (override == null && InstrumentalLyrics.isInstrumentalTitle(query.title)) return null
         if (!synchronized(selectionLock) { valid() }) return null

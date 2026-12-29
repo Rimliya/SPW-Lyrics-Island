@@ -78,6 +78,39 @@ class LyricsLoadCoordinatorTest {
         }
     }
 
+    @Test fun overlappingSameTrackReadsOnlyPublishTheMostRecentRequestInEitherCompletionOrder() {
+        val query = TrackQuery("Fixture", listOf("Artist"), "", path = "D:/fixture.flac")
+        for (olderFirst in listOf(true, false)) {
+            LyricsLoadCoordinator(FileLyricsCache(directory), LyricsResolver(emptyList()), object : LyricsRefreshBridge {
+                override fun reloadCurrentLyrics() = true
+            }).use { coordinator ->
+                Executors.newFixedThreadPool(2).use { workers ->
+                    val started = List(2) { CountDownLatch(1) }
+                    val release = List(2) { CountDownLatch(1) }
+                    try {
+                        val calls = List(2) { index ->
+                            workers.submit<String?> {
+                                coordinator.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL,
+                                    AutomaticReplacementPolicy.MANUAL_ONLY, localTtml = {
+                                        started[index].countDown()
+                                        check(release[index].await(5, TimeUnit.SECONDS))
+                                        document("fixture-$index")
+                                    })
+                            }.also { assertTrue(started[index].await(5, TimeUnit.SECONDS)) }
+                        }
+                        for (index in if (olderFirst) listOf(0, 1) else listOf(1, 0)) {
+                            release[index].countDown()
+                            val result = calls[index].get(5, TimeUnit.SECONDS)
+                            if (index == 0) assertNull(result) else assertContains(result.orEmpty(), "fixture-1")
+                        }
+                    } finally {
+                        release.forEach(CountDownLatch::countDown)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun blockedSidecarDoesNotDelayNextTrackOrShutdown() {
         for (close in listOf(false, true)) {
             val older = TrackQuery("A", listOf("artist"), "album", path = "D:/A.flac")

@@ -467,16 +467,18 @@ object PluginRuntime {
         phase: LyricsLoadPhase,
         localTtml: (() -> LyricsDocument?)? = null,
     ): String? {
-        if (coordinator == null || externalPlayback.snapshot() != null) return null
+        val target = coordinator ?: return null
+        if (externalPlayback.snapshot() != null) return null
         val query = libraryTracks.fromLyricsCallback(mediaItem)
-        val result = coordinator?.onLoad(
+        fun read() = target.onLoad(
             query,
             phase,
             settings?.automaticReplacementPolicy() ?: AutomaticReplacementPolicy.ALWAYS,
             localTtml,
             { localTtmlLyrics.loadEmbedded(mediaItem.path) },
         )
-        if (phase == LyricsLoadPhase.BEFORE_LOCAL) startupRecovery?.beforeLoadCompleted(query)
+        val recovery = if (phase == LyricsLoadPhase.BEFORE_LOCAL) startupRecovery else null
+        val result = if (recovery != null) recovery.beforeLoad(query, ::read) else read()
         precache?.trackChanged(query)
         return result
     }

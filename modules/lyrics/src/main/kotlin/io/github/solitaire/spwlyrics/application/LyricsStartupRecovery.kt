@@ -13,7 +13,8 @@ internal class LyricsStartupRecovery(
     private val callbacksReady: () -> Boolean,
 ) : AutoCloseable {
     private var pending: ScheduledFuture<*>? = null
-    private var loadedTrack: TrackQuery? = null
+    private class Attempt(val query: TrackQuery, var completed: Boolean = false)
+    @Volatile private var observed: Attempt? = null
     private var attempts = 0
     @Volatile private var closed = false
 
@@ -24,27 +25,41 @@ internal class LyricsStartupRecovery(
         pending = worker.scheduleWithFixedDelay(::recover, RETRY_DELAY_MILLIS, RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS)
     }
 
-    @Synchronized
-    fun beforeLoadCompleted(query: TrackQuery) {
-        if (!closed) loadedTrack = query
+    /** A slow local read already proves that the host delivered its callback. */
+    fun <T> beforeLoad(query: TrackQuery, load: () -> T): T {
+        val attempt = synchronized(this) {
+            if (closed) null else Attempt(query).also { observed = it }
+        } ?: return load()
+        var completed = false
+        try {
+            return load().also { completed = true }
+        } finally {
+            synchronized(this) {
+                if (observed === attempt) {
+                    if (completed) attempt.completed = true else observed = null
+                }
+            }
+        }
     }
 
-    private fun recover() {
+    internal fun recover() {
         if (closed) return
         val current = runCatching(currentTrack).getOrNull()
-        val alreadyLoaded = synchronized(this) {
+        val previous = synchronized(this) {
             if (closed) return
+            val active = observed
+            if (current != null && active != null && active.query.path == current.path &&
+                active.query.trackId == current.trackId) {
+                if (active.completed) close()
+                return
+            }
             attempts++
-            current != null && loadedTrack?.let { loaded ->
-                loaded.path == current.path && loaded.trackId == current.trackId
-            } == true
-        }
-        if (alreadyLoaded) {
-            close()
-            return
+            active
         }
         val ready = runCatching(callbacksReady).getOrDefault(false)
-        val reloaded = current != null && !closed && runCatching(bridge::reloadCurrentLyrics).getOrDefault(false)
+        // A callback may have arrived during host discovery. Never call the host under the lock.
+        if (closed || observed !== previous) return
+        val reloaded = current != null && runCatching(bridge::reloadCurrentLyrics).getOrDefault(false)
         // Another extension may supply lyrics before ours is called. Once our extension is available,
         // a verified host load is enough; replaying until our own callback arrives would loop.
         if ((ready && reloaded) || attempts >= MAX_ATTEMPTS) close()
@@ -55,7 +70,7 @@ internal class LyricsStartupRecovery(
         closed = true
         pending?.cancel(false)
         pending = null
-        loadedTrack = null
+        observed = null
     }
 
     private companion object {
