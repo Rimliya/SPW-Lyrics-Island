@@ -1,6 +1,6 @@
-# 2027-01-02 上游审阅与测试版说明
+# 2027-01-02 上游审阅与合并版说明
 
-合并版 `1.13.1-test.1-BASS-GPU` 基于 [1.13.0](https://github.com/Rimliya/SPW-Lyrics-Island/commit/88162cf)。目标环境为 Windows x64、SPW 1.21.0、Workshop API dev25 和 Java 25。[上次审阅](upstream-review-20261230.md) · [构建步骤](updating.md)
+合并版 `1.13.1-BASS-GPU` 基于 [1.13.0](https://github.com/Rimliya/SPW-Lyrics-Island/commit/88162cf)。目标环境为 Windows x64、SPW 1.21.0、Workshop API dev25 和 Java 25。[上次审阅](upstream-review-20261230.md) · [构建步骤](updating.md)
 
 | 项目 | 本次审阅范围 | 变化 |
 | --- | --- | --- |

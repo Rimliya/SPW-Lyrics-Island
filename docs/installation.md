@@ -2,7 +2,7 @@
 
 | Windows x64 宿主 | 版本 | 安装文件 |
 | --- | --- | --- |
-| SPW 1.21.0 / dev25 | [v1.13.0 正式版](changelog-1.13.0.md) | `spw-lyrics-island-1.13.0-BASS-GPU.spmod` |
+| SPW 1.21.0 / dev25 | [v1.13.1 正式版](changelog-1.13.1.md) | `spw-lyrics-island-1.13.1-BASS-GPU.spmod` |
 | SPW 1.20.0 / dev24 | [v1.12.4 正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.12.4-BASS-GPU) | `spw-lyrics-island-1.12.4-BASS-GPU.spmod` |
 
 1. 上表两个包均使用 Java 25。SPW 1.19 / dev23 请使用 [v1.10.2-BASS-GPU](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
@@ -19,8 +19,8 @@
 
 ## 更新已有安装
 
-更新前保留现用安装包、三份配置和手动选词记录。回退时同时核对 SPW 和插件版本，退出播放器后再替换文件。v1.13.0 沿用已有歌词目录，无需清空手动缓存。
+更新前保留现用安装包、三份配置和手动选词记录。回退时同时核对 SPW 和插件版本，退出播放器后再替换文件。v1.13.1 沿用已有歌词目录，无需清空手动缓存。
 
-已使用 v1.12.4 配套脚本时无需替换。使用更早的「SPW 词岛 · 直播背景」滤镜时，请在更新插件后[同步更新 OBS 加载的脚本](../modules/island/obs/README.md#更新已加载的脚本)。只安装插件也能获得发送端优化，旧脚本仍按原方式接收。
+已使用 v1.13.0 或 v1.12.4 配套脚本时无需替换。使用更早的「SPW 词岛 · 直播背景」滤镜时，请在更新插件后[同步更新 OBS 加载的脚本](../modules/island/obs/README.md#更新已加载的脚本)。只安装插件也能获得发送端优化，旧脚本仍按原方式接收。
 
 更新时直接导入新的 `.spmod`，然后重启 SPW 加载配套的原生组件。插件配置分别保存在 `island.json`、`spw-lyrics.json` 与 `tag-workbench.json`，通常不需要清空。旧的独立标签工作台草稿不会自动迁移；建议先在旧插件中保存需要保留的文件改动。歌词缓存默认位于 `D:\SPW Lyrics`，D 盘不可写时回退 `%LOCALAPPDATA%`。

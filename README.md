@@ -8,9 +8,9 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
-**当前正式版为 v1.13.0-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.21.0、Workshop API dev25 和 Java 25。SPW 1.20 / dev24 请使用 [v1.12.4](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.12.4-BASS-GPU)，SPW 1.19 / dev23 请使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
+**当前正式版为 v1.13.1-BASS-GPU。** 适用于 Windows x64、Salt Player for Windows 1.21.0、Workshop API dev25 和 Java 25。SPW 1.20 / dev24 请使用 [v1.12.4](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.12.4-BASS-GPU)，SPW 1.19 / dev23 请使用 [v1.10.2](https://github.com/Rimliya/SPW-Lyrics-Island/releases/tag/v1.10.2-BASS-GPU)。
 
-[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.13.0 更新日志](docs/changelog-1.13.0.md)
+[下载最新正式版](https://github.com/Rimliya/SPW-Lyrics-Island/releases/latest) · [安装与更新](docs/installation.md) · [v1.13.1 更新日志](docs/changelog-1.13.1.md)
 
 > [!NOTE]
 > 本仓库维护者希望 **Anthropic（Claude 的开发公司）及其受托方不要使用本项目**，包括抓取源码或文档、将其用于模型训练或评测。这项请求不具约束力，不改变[现有许可](#许可)授予的任何权利。
@@ -20,7 +20,7 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 ## 安装
 
 1. 如果正在使用独立的词岛、SPW Lyrics 或标签工作台，先保存需要保留的工作台草稿，再停用独立插件，避免重复注册播放回调和页面入口。
-2. 选用与版本对应的 `.spmod` 文件。v1.13.0 的包名为 `spw-lyrics-island-1.13.0-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
+2. 选用与版本对应的 `.spmod` 文件。v1.13.1 的包名为 `spw-lyrics-island-1.13.1-BASS-GPU.spmod`，另附的 `-source.zip` 供查阅源码。
 3. 打开 SPW 的「创意工坊 / 插件管理」，直接导入原始 `.spmod` 文件并启用。更新已有合并版时也可直接导入新版。
 
 ## 首次使用
@@ -30,11 +30,13 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 - **OBS 直播背景（可选）**　在 Spout2 设置里导出脚本，给目标场景加上「SPW 词岛 · 直播背景」滤镜。背景可以透过词岛产生折射或模糊效果。[滤镜安装与回退](modules/island/obs/README.md)
 
-## 1.13.1-test.1 本地测试版
+## v1.13.1 更新
 
-适用于 SPW 1.21.0。逐字歌词会跳过屏幕外的长句片段，暂停和反复拖动时可复用已有的布局与动效计算。歌词管理页的切换、展开和进度动画会读取 Windows 的动画效果设置。优化多歌手匹配和 BASS 频谱处理，保留已有的选词规则、描边、对齐和 OBS 场景滤镜。配套 Lua 脚本未改动。
+桌面词岛和 Spout2 会跳过长句中不可见的部分。暂停、回拖或反复查看同一句歌词时，可以复用已计算的布局和动效。歌词工作台的切页和展开动画会跟随 Windows 动画设置。
 
-[本次移植范围与验证方法](docs/upstream-review-20270102.md)
+优化多歌手匹配和 BASS 打轴频谱的计算，保留已有的选词规则。使用 v1.13.0 或 v1.12.4 配套 OBS 脚本的用户无需更换脚本或重建场景。
+
+[完整更新日志](docs/changelog-1.13.1.md) · [上游审阅记录](docs/upstream-review-20270102.md)
 
 ## v1.13.0 更新
 
