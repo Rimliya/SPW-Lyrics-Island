@@ -11,6 +11,18 @@ class IslandLayoutReuseTest {
     private val snap = PlaybackSnapshot(Track("A", "", ""), line, 0, true, PlaybackStatus.READY)
     private val options = IslandSettings()
 
+    @Test fun hoverMaskReusesTheContourOnlyWithTheSameBassInset() {
+        fun frame(previous: IslandHoverGeometry.Frame?, inset: Double) =
+            IslandHoverGeometry.frame(360, 80, options.shape, options.cornerRoundness, options.squircle,
+                IslandHoverMotion.Pose.SHOWN, previous, inset = inset)
+        val first = frame(null, 0.0)
+        assertSame(first, frame(first, 0.0))
+        val pulse = frame(first, 2.0)
+        assertNotSame(first, pulse)
+        assertSame(pulse, frame(pulse, 2.0))
+        assertNotSame(pulse, frame(pulse, 0.0))
+    }
+
     @Test fun selectionReusesOnlyTheSameSourceLineAndHandlesGaps() {
         val selector = ActiveLyrics()
         val one = selector.select(snap, false)

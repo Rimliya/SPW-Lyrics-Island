@@ -11,8 +11,8 @@ class IslandTextBlock(snapshot: PlaybackSnapshot, settings: IslandSettings,
     val mainFont = SystemUiFont.lyric(settings.fontFamily, settings.fontWeight, settings.fontSize.toFloat())
     val mainFallbackFont = SystemUiFont.lyricFallback(settings.fontWeight, settings.fontSize.toFloat())
     val sub = if (settings.translation) ChineseTranslation.select(line?.translation) else null
-    val subFont = mainFont.deriveFont(settings.fontSize * .7f)
-    val subFallbackFont = mainFallbackFont.deriveFont(settings.fontSize * .7f)
+    val subFont by lazy { mainFont.deriveFont(settings.fontSize * .7f) }
+    val subFallbackFont by lazy { mainFallbackFont.deriveFont(settings.fontSize * .7f) }
     val mainLineHeight = mainFont.getLineMetrics("Ag", LyricTypography.context).height
     val shapedMain = LyricTypography.shape(main, mainFont, mainFallbackFont)
     val shapedSub = sub?.let { LyricTypography.shape(it, subFont, subFallbackFont) }

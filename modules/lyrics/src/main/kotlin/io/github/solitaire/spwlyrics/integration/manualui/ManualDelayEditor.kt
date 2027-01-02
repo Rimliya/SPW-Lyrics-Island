@@ -1,7 +1,7 @@
 package io.github.solitaire.spwlyrics.integration.manualui
 
+import io.github.solitaire.spwlyrics.integration.workspace.LyricsDisclosure
 import androidx.compose.foundation.layout.*
-import androidx.compose.animation.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -17,7 +17,7 @@ internal fun ManualDelayEditor(state: ManualSearchState, controller: ManualSearc
     var expanded by rememberSaveable { mutableStateOf(false) }
     LyricsSection {
         Item(onClick = { expanded = !expanded }, text = "时间调整", sub = "已保存 ${state.savedDelay} ms")
-        AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        LyricsDisclosure(expanded) {
           Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {

@@ -5,8 +5,15 @@
 // The plugin pins Skiko 0.156.1. Only use its exported JNI functions, never
 // reinterpret the internals of a SkCanvas, SkPath or SkPaint.
 namespace skiko {
+// A strong global jclass would retain the entire plugin class loader across reloads.
+// Promote each weak reference for the duration of its JNI entry point only.
+inline jclass localClass(JNIEnv* env, jweak reference) {
+    return reference && !env->ExceptionCheck() ? static_cast<jclass>(env->NewLocalRef(reference)) : nullptr;
+}
+
 struct Api {
     jfieldID pointer{};
+    jweak canvasClass{}, paintClass{}, shaderClass{}, pathBuilderClass{}, managedClass{};
     jlong paintFinalizer{}, shaderFinalizer{};
     jlong (JNICALL *makePaint)(JNIEnv*, jclass);
     void (JNICALL *release)(JNIEnv*, jclass, jlong, jlong);

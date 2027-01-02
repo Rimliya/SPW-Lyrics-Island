@@ -16,6 +16,8 @@ internal class IslandGlassContour : AutoCloseable {
     private var effect: RuntimeEffect? = null
     private var builder: RuntimeShaderBuilder? = null
     private val segments = FloatArray(IslandGlassShaders.SEGMENTS_PER_BATCH * 4)
+    private val groupBounds = FloatArray(IslandGlassShaders.GROUPS * 4)
+    private val paint = Paint()
     private val commands = ShapeCommands()
     private val stride = segments.size + 4
     private fun allocate(slots: Int) = ByteBuffer.allocateDirect(slots * stride * Float.SIZE_BYTES)
@@ -62,7 +64,8 @@ internal class IslandGlassContour : AutoCloseable {
             canvas.clear(Color.RED)
             canvas.translate(-x, -y)
             canvas.scale(scaleX, scaleY)
-            Paint().use { paint ->
+            try {
+                paint.shader = null
                 paint.isAntiAlias = false
                 paint.blendMode = BlendMode.DARKEN
                 distances(canvas, paint, program, shape, .03 / max(scaleX, scaleY))
@@ -72,6 +75,8 @@ internal class IslandGlassContour : AutoCloseable {
                 paint.color = Color.GREEN
                 paint.isAntiAlias = true
                 canvas.drawPath(path, paint)
+            } finally {
+                paint.shader = null
             }
         }
         shader?.close()
@@ -99,6 +104,29 @@ internal class IslandGlassContour : AutoCloseable {
         repeat(count) { i ->
             val offset = i * stride
             batches.get(offset + 4, segments)
+            // Keep the original draw and blend order. Each group's 2D bounds cull
+            // pixels beyond DISTANCE_RANGE without changing the nearest segment.
+            for (group in 0 until IslandGlassShaders.GROUPS) {
+                val start = group * IslandGlassShaders.GROUP_SIZE * 4
+                var left = segments[start]
+                var top = segments[start + 1]
+                var right = left
+                var bottom = top
+                for (j in start until start + IslandGlassShaders.GROUP_SIZE * 4 step 2) {
+                    val px = segments[j]
+                    val py = segments[j + 1]
+                    if (px < left) left = px
+                    if (px > right) right = px
+                    if (py < top) top = py
+                    if (py > bottom) bottom = py
+                }
+                val dst = group * 4
+                groupBounds[dst] = left - pad
+                groupBounds[dst + 1] = top - pad
+                groupBounds[dst + 2] = right + pad
+                groupBounds[dst + 3] = bottom + pad
+            }
+            program.uniform("groupBounds", groupBounds)
             program.uniform("segments", segments)
             program.makeShader().use { paint.shader = it }
             canvas.drawRect(Rect.makeLTRB(batches[offset] - pad, batches[offset + 1] - pad,
@@ -126,6 +154,7 @@ internal class IslandGlassContour : AutoCloseable {
     }
 
     override fun close() {
+        paint.close()
         shader?.close()
         shader = null
         builder?.close()

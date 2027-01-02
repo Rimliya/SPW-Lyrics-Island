@@ -28,9 +28,9 @@ internal class ExternalPlaybackClient {
             playbackMode = externalModes[value.text("playbackMode")],
             queueAvailable = value.containsKey("queueAvailable") && value["queueAvailable"] == true,
             provider = value.text("provider"), sessionId = value.text("sessionId"),
-            revision = value.number("revision"), trackRevision = value.number("trackRevision"),
+            trackRevision = value.number("trackRevision"),
             uri = value.text("uri"), title = value.text("title"), artist = value.text("artist"),
-            album = value.text("album"), coverUrl = value.text("coverUrl"),
+            coverUrl = value.text("coverUrl"),
             durationMs = value.number("durationMs").coerceAtLeast(0),
             positionMs = value.number("positionMs").coerceAtLeast(0),
             sampledAtNanos = value.number("sampledAtNanos"), playing = value["playing"] == true,
@@ -49,7 +49,7 @@ internal class ExternalPlaybackClient {
         val content = value.text("content")
         val spl = value.text("spl")
         val offset = value.number("offsetMs")
-        if (format !in setOf("ttml", "lrc", "empty") || content.length > 2_000_000 || spl.length > 2_000_000 ||
+        if (format !in LYRICS_FORMATS || content.length > 2_000_000 || spl.length > 2_000_000 ||
             offset !in -600_000L..600_000L) return null
         ExternalLyrics(format, content, spl, offset, value.number("revision"))
     }.getOrNull()
@@ -96,6 +96,7 @@ internal class ExternalPlaybackClient {
 
     private companion object {
         val SOURCES = ObjectName("dev.gaboron.spw:type=ExternalPlayback,version=1,*")
+        val LYRICS_FORMATS = setOf("ttml", "lrc", "empty")
     }
 }
 
@@ -106,14 +107,20 @@ internal val externalModes = linkedMapOf(
 
 internal data class ExternalPlayback(
     val sourceName: ObjectName, val activatedAtNanos: Long,
-    val provider: String, val sessionId: String, val revision: Long, val trackRevision: Long,
-    val uri: String, val title: String, val artist: String, val album: String, val coverUrl: String,
+    val provider: String, val sessionId: String, val trackRevision: Long,
+    val uri: String, val title: String, val artist: String, val coverUrl: String,
     val durationMs: Long, val positionMs: Long, val sampledAtNanos: Long, val playing: Boolean,
     val volumePercent: Int, val playbackSpeed: Double, val playbackMode: PlaybackMode? = null,
     val queueAvailable: Boolean = false,
 ) {
-    val identity: String get() = listOf(sourceName.canonicalName, provider, sessionId, trackRevision.toString(), uri)
-        .joinToString("") { "${it.length}:$it" }
+    val identity: String = buildString {
+        fun appendPart(value: String) { append(value.length).append(':').append(value) }
+        appendPart(sourceName.canonicalName)
+        appendPart(provider)
+        appendPart(sessionId)
+        appendPart(trackRevision.toString())
+        appendPart(uri)
+    }
 
     fun currentPosition(): Long {
         val elapsed = if (playing) ((System.nanoTime() - sampledAtNanos) / 1_000_000L).coerceAtLeast(0) else 0
@@ -127,10 +134,12 @@ internal data class ExternalLyrics(val format: String, val content: String, val 
 private fun CompositeData.text(key: String): String = if (containsKey(key)) get(key) as? String ?: "" else ""
 private fun CompositeData.number(key: String): Long = if (containsKey(key)) (get(key) as? Number)?.toLong() ?: 0 else 0
 
+private val HTTP_SCHEMES = setOf("http", "https")
+
 /** HTTP artwork is bounded before decoding on the consumer's worker; local paths are not fetched. */
 internal fun readExternalArtwork(url: String): ByteArray? = runCatching {
     val uri = URI(url)
-    if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.userInfo != null) return null
+    if (uri.scheme !in HTTP_SCHEMES || uri.host.isNullOrBlank() || uri.userInfo != null) return null
     val connection = uri.toURL().openConnection() as? HttpURLConnection ?: return null
     try {
         connection.connectTimeout = 3_000

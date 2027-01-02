@@ -9,6 +9,7 @@ import java.nio.ByteOrder
 /** A line owns its paths for the whole draw, independently of the general shape LRU. */
 internal class GlyphRun(val geometry: List<WordGeometry.Cell>, commands: ShapeCommands) : AutoCloseable {
     private val count = geometry.sumOf { it.clusters.size }
+    val motion = LyricMotionBatch(geometry.size, count)
     val paths: Array<Path>
     // Word x/width pairs, then cluster centers and horizontal ink extents.
     val layout = ByteBuffer.allocateDirect((geometry.size * 2 + count * 4) * Double.SIZE_BYTES)

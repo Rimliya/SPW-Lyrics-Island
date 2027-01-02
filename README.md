@@ -30,6 +30,12 @@ SPW Lyrics Island 将**灵动词岛、SPW Lyrics 和音乐标签工作台**整�
 - **OBS 透明输出**　安装 OBS 的 Spout2 接收插件后，添加 **Spout2 Capture** 来源，选择默认发送器 `SPW Lyrics Island` 和 **Premultiplied Alpha（预乘 Alpha）**。默认输出为 1280×512、30 FPS。音频在 OBS 中单独配置。[OBS 设置说明](modules/island/docs/obs-spout2.md#使用)
 - **OBS 直播背景（可选）**　在 Spout2 设置里导出脚本，给目标场景加上「SPW 词岛 · 直播背景」滤镜。背景可以透过词岛产生折射或模糊效果。[滤镜安装与回退](modules/island/obs/README.md)
 
+## 1.13.1-test.1 本地测试版
+
+适用于 SPW 1.21.0。逐字歌词会跳过屏幕外的长句片段，暂停和反复拖动时可复用已有的布局与动效计算。歌词管理页的切换、展开和进度动画会读取 Windows 的动画效果设置。优化多歌手匹配和 BASS 频谱处理，保留已有的选词规则、描边、对齐和 OBS 场景滤镜。配套 Lua 脚本未改动。
+
+[本次移植范围与验证方法](docs/upstream-review-20270102.md)
+
 ## v1.13.0 更新
 
 支持 SPW 1.21 的原生歌词时钟和 TTML 播放。多语歌词优先显示简体中文，长间奏提前预告下一句，末句结束后回到曲名。修复了启动时重复加载和重新打开场景后译文被覆盖的问题。
@@ -115,11 +121,11 @@ Lyrics 模块只暴露通用的工作台页面注册点，Tag Workbench 的实�
 
 | 模块 | 来源 | 记录版本 | 提交 |
 | --- | --- | --- | --- |
-| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目、录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `0accf93`（v3.0.0，含可选队列、浅色、模糊、封面流光与原生引擎），另选入 `4849adf`（v3.1.0 队列窗口修复，审阅至 `dceb93a`）。后续选入至 [`88bdb64`](docs/upstream-review-20261230.md)（v3.2.1） |
-| `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd`；另选至 `04fe71f`（内容选择、打轴、SMB），选入 `94b9c8b`、`03e386b`（手动搜词排序），另选至 `4411b46`（v4.4.0，含 Together、录音 ID、播放协议与日志）。后续选入至 [`c49d85b`](docs/upstream-review-20261230.md)（v5.1.1） |
+| `modules/island` | [Rimliya/SPW-island](https://github.com/Rimliya/SPW-island) | GPU fork + 1.10.0 已选修复 + 上游翻译 / 外部音源 / 虚拟曲目、录屏工具条避让 / 弹窗输入 / 缺字字体回退 | `a0e9cc1` + 已选至 `0accf93`（v3.0.0，含可选队列、浅色、模糊、封面流光与原生引擎），另选入 `4849adf`（v3.1.0 队列窗口修复，审阅至 `dceb93a`）。后续选入至 [`88bdb64`](docs/upstream-review-20261230.md)（v3.2.1）及 [`b3b035e`](docs/upstream-review-20270102.md) 的部分优化 |
+| `modules/lyrics` | [Rimliya/SPW-Lyrics](https://github.com/Rimliya/SPW-Lyrics) | Combined / BASS fork + 1.10.0 已选工作流 + 上游外部音源 / HTTP 兼容 / Apple Music 歌词修复 | `3a84c97` + 已选至 `891daeb`；v4.0.0 选入 `657ea27`、`ad7b1a0`、`f4617cd`；另选至 `04fe71f`（内容选择、打轴、SMB），选入 `94b9c8b`、`03e386b`（手动搜词排序），另选至 `4411b46`（v4.4.0，含 Together、录音 ID、播放协议与日志）。后续选入至 [`c49d85b`](docs/upstream-review-20261230.md)（v5.1.1）及 [5.1.2 的部分优化](docs/upstream-review-20270102.md) |
 | `modules/tag-workbench` | [Rimliya/SPW-Tag-Workbench](https://github.com/Rimliya/SPW-Tag-Workbench) | 嵌入式 `1.4.0` + 已选 `1.4.4` 候选排序 / QQ 重试 | `22d70be` + `406afa4` + 已选至 `50af8ec`（音频、标签读写） |
 
-[本轮审阅](docs/upstream-review-20261230.md)覆盖灵动词岛 v3.2.1 和 SPW Lyrics v5.1.1，后者还检查了主线至 `17d0f91` 的两次文档更新。具体移植范围见审阅记录。
+[本轮审阅](docs/upstream-review-20270102.md)覆盖灵动词岛 3.2.1 后续提交至 `b3b035e` 和 SPW Lyrics 5.1.2 后续提交至 `c30a406`。
 
 插件作者为 **solitaire + 大肥鱼**。感谢原作者 GaBoron 以及标签工作台的 univers629 / salt-workshop contributors。
 

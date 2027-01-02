@@ -1,6 +1,6 @@
 package io.github.solitaire.spwlyrics.integration.metadataui
 
-import androidx.compose.animation.*
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,7 +21,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         LyricsTabs(MetadataLyricsView.entries.map { it.title }, view.ordinal,
             { selectView(MetadataLyricsView.entries[it]) }, compact = focused)
-        LyricsTransition(view, Modifier.weight(1f).fillMaxWidth()) { section ->
+        LyricsPageTransition(view, { it.ordinal }, Modifier.weight(1f).fillMaxWidth()) { section ->
             if (section == MetadataLyricsView.TIMING) TimingPanel(timing)
             else LyricsSection(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().padding(16.dp)) {
@@ -35,7 +35,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
                 }
             }
         }
-        AnimatedVisibility(!focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        LyricsDisclosure(!focused, anchor = Alignment.Bottom) {
             LyricsStatus(state.previewError ?: if (state.validating) "正在解析歌词…"
                 else "${state.preview?.lines?.size ?: 0} 行歌词 · 修改保存在草稿中，写入后才会更新歌曲文件。", state.previewError != null)
         }

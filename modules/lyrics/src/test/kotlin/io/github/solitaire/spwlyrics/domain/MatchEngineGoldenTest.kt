@@ -41,6 +41,30 @@ class MatchEngineGoldenTest {
         }
     }
 
+    @Test
+    fun artistCoverageRetainsDuplicateWeightsAndTrackOnlyConflicts() {
+        val names = listOf(emptyList(), listOf("Alice", "A lice", "Bob"), listOf("Alice", "Bobb", "Bobb"),
+            listOf("Ａlice", "Carol"), listOf("!", "", "Bob"), listOf("", "!"), listOf("甲", "乙"))
+        for (local in names) for (remote in names) for (album in listOf(emptyList(), listOf("Guest", "Bob"))) {
+            val query = TrackQuery("Sample", local, "", albumArtists = album)
+            val candidate = LyricsCandidate(LyricsSource.QQ, "1", "Sample", remote)
+            val actual = MatchEngine.score(query, candidate)
+            assertNear(legacyScore(query, candidate).artistScore, actual.artistScore)
+            val conflict = local.size >= 2 && remote.size >= 2 && local.any { artist ->
+                remote.none { TextNormalizer.similarity(artist, it) >= MatchEngine.MIN_ARTIST }
+            }
+            assertEquals(conflict, actual.artistConflict, "$local / $remote / $album")
+        }
+    }
+
+    @Test
+    fun editDistanceUsesTheShorterRowInEitherDirection() {
+        val expected = (1.0 - 3.0 / 7) * 0.75
+        assertNear(expected, TextNormalizer.similarity("kitten", "sitting"))
+        assertNear(expected, TextNormalizer.similarity("sitting", "kitten"))
+        assertEquals("a b c", TextNormalizer.normalize("Ａ’Ｂ   【demo】  C"))
+    }
+
     private fun assertNear(expected: Double?, actual: Double?) {
         if (expected == null || actual == null) {
             assertEquals(expected, actual)

@@ -17,11 +17,9 @@ object TextNormalizer {
 
     fun normalize(value: String): String = ZhConverterUtil.toSimple(Normalizer.normalize(value, Normalizer.Form.NFKC))
         .lowercase()
-        .replace('’', '\'')
         .replace(bracketRegex, " ")
         .replace(punctuationRegex, " ")
         .trim()
-        .replace(whitespaceRegex, " ")
 
     fun compact(value: String): String = normalize(value).replace(" ", "")
 
@@ -93,26 +91,28 @@ object TextNormalizer {
 
     private fun dice(left: Set<String>, right: Set<String>): Double {
         if (left.isEmpty() || right.isEmpty()) return 0.0
-        val intersection = left.intersect(right).size
+        val intersection = if (left.size <= right.size) left.count { it in right } else right.count { it in left }
         return 2.0 * intersection / (left.size + right.size)
     }
 
     private fun levenshtein(left: String, right: String): Int {
         if (left.isEmpty()) return right.length
         if (right.isEmpty()) return left.length
-        var previous = IntArray(right.length + 1) { it }
+        if (right.length > left.length) return levenshtein(right, left)
+        val row = IntArray(right.length + 1) { it }
         for (i in left.indices) {
-            val current = IntArray(right.length + 1)
-            current[0] = i + 1
+            var diagonal = row[0]
+            row[0] = i + 1
             for (j in right.indices) {
-                current[j + 1] = minOf(
-                    current[j] + 1,
-                    previous[j + 1] + 1,
-                    previous[j] + if (left[i] == right[j]) 0 else 1,
+                val above = row[j + 1]
+                row[j + 1] = minOf(
+                    row[j] + 1,
+                    above + 1,
+                    diagonal + if (left[i] == right[j]) 0 else 1,
                 )
+                diagonal = above
             }
-            previous = current
         }
-        return previous[right.length]
+        return row[right.length]
     }
 }

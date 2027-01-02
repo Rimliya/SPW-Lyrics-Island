@@ -22,8 +22,13 @@ internal object IslandHoverGeometry {
         val h = (height - 1.0).coerceAtLeast(0.0)
         val notch = shape == IslandShape.NOTCH
         val prewarm = reveal == 0.0 && pose.animating
+        if (previous != null) {
+            val last = previous.maskKey
+            if (last.width == width && last.height == height && last.shape == shape && last.squircle == squircle &&
+                last.roundness == roundness && last.reveal == reveal && last.prewarm == prewarm &&
+                last.controls == controls && last.inset == inset) return previous
+        }
         val key = MaskKey(width, height, shape, squircle, roundness, reveal, prewarm, controls, inset)
-        if (previous?.maskKey == key) return previous
         val body = if (inset > 0.0 && reveal == 1.0 && controls == null) {
             val top = if (notch) 0.0 else inset
             val innerWidth = (w - 2 * inset).coerceAtLeast(0.0)

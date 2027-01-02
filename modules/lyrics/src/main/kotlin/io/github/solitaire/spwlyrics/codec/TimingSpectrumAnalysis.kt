@@ -8,6 +8,8 @@ import kotlin.math.*
 internal object TimingSpectrumAnalysis {
     const val FFT_SIZE = 1024
     const val BANDS = 128
+    // Fuse bit reversal into the window pass. Only immutable tables are shared across analyses.
+    private val reversed = IntArray(FFT_SIZE) { Integer.reverse(it) ushr (32 - FFT_SIZE.countTrailingZeroBits()) }
     private val window = DoubleArray(FFT_SIZE) { .5 - .5 * cos(2 * PI * it / (FFT_SIZE - 1)) }
     private val powerScale = (2 / window.sum()).let { it * it }
     private val cosines = DoubleArray(FFT_SIZE / 2) { cos(-2 * PI * it / FFT_SIZE) }
@@ -30,9 +32,9 @@ internal object TimingSpectrumAnalysis {
         repeat(columns) { column ->
             if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedException()
             val center = column * hop
-            repeat(FFT_SIZE) { i -> real[i] = pcm.samples.getOrElse(center + i - FFT_SIZE / 2) { 0f } * window[i] }
+            repeat(FFT_SIZE) { i -> real[reversed[i]] = pcm.samples.getOrElse(center + i - FFT_SIZE / 2) { 0f } * window[i] }
             imaginary.fill(0.0)
-            fft(real, imaginary)
+            transformReversed(real, imaginary)
             var bin = 1
             repeat(BANDS) { band ->
                 var peak = 0.0
@@ -48,28 +50,16 @@ internal object TimingSpectrumAnalysis {
         return TimingSpectrum(pcm.startMs, (pcm.samples.size * 1000L / pcm.sampleRate).coerceAtLeast(1), columns, BANDS, levels, peaks)
     }
 
-    fun fft(real: DoubleArray, imaginary: DoubleArray) {
-        val size = real.size
-        require(size > 0 && size and (size - 1) == 0 && imaginary.size == size)
-        var j = 0
-        for (i in 1 until size) {
-            var bit = size shr 1
-            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
-            j = j xor bit
-            if (i < j) {
-                val r = real[i]; real[i] = real[j]; real[j] = r
-                val im = imaginary[i]; imaginary[i] = imaginary[j]; imaginary[j] = im
-            }
-        }
+    private fun transformReversed(real: DoubleArray, imaginary: DoubleArray) {
         var length = 2
-        while (length <= size) {
-            val angle = -2 * PI / length
-            for (offset in 0 until size step length) {
+        while (length <= FFT_SIZE) {
+            val phaseStep = FFT_SIZE / length
+            for (offset in 0 until FFT_SIZE step length) {
                 for (k in 0 until length / 2) {
                     val a = offset + k; val b = a + length / 2
-                    val phase = k * (FFT_SIZE / length)
-                    val cosine = if (length <= FFT_SIZE) cosines[phase] else cos(angle * k)
-                    val sine = if (length <= FFT_SIZE) sines[phase] else sin(angle * k)
+                    val phase = k * phaseStep
+                    val cosine = cosines[phase]
+                    val sine = sines[phase]
                     val r = real[b] * cosine - imaginary[b] * sine
                     val im = real[b] * sine + imaginary[b] * cosine
                     real[b] = real[a] - r; imaginary[b] = imaginary[a] - im

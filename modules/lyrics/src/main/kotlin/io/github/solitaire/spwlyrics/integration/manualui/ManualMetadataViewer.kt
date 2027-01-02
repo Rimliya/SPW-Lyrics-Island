@@ -1,6 +1,5 @@
 package io.github.solitaire.spwlyrics.integration.manualui
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -30,7 +29,7 @@ internal fun ManualMetadataViewer(state: ManualSearchState, maxBodyHeight: Dp) {
             count == 0 -> "暂无元数据"
             else -> "$count 项"
         })
-        AnimatedVisibility(expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        LyricsDisclosure(expanded) {
             Box(Modifier.fillMaxWidth().heightIn(max = maxBodyHeight)) {
                 SelectionContainer {
                     Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp).padding(end = 12.dp),

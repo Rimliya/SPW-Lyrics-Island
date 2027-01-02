@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /** Own files only, ten-day retention and a 64 MiB active-log budget. Cleanup always uses Trash. */
 internal class DiagnosticStorage(private val directory: Path) {
+    private val normalizedDirectory = directory.toAbsolutePath().normalize()
     private data class Entry(val path: Path, val size: Long, val modified: Instant)
     private var cleanupWarning = false
     private fun entries(): List<Entry> = if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) emptyList() else
@@ -50,8 +51,8 @@ internal class DiagnosticStorage(private val directory: Path) {
 
     fun hasCapacity(): Boolean = entries().sumOf { it.size } < MAX_BYTES
 
-    private fun ownFile(path: Path): Boolean = path.toAbsolutePath().normalize().parent == directory.toAbsolutePath().normalize() &&
-        Files.isRegularFile(path, NOFOLLOW_LINKS) && path.fileName.toString().matches(Regex("island-[A-Za-z0-9.-]+\\.(jsonl|stderr)(\\.lease)?"))
+    private fun ownFile(path: Path): Boolean = path.toAbsolutePath().normalize().parent == normalizedDirectory &&
+        Files.isRegularFile(path, NOFOLLOW_LINKS) && OWN_FILE_PATTERN.matches(path.fileName.toString())
 
     private fun recycleOrWarn(path: Path): Boolean {
         if (recycle(path) || !Files.exists(path, NOFOLLOW_LINKS)) return true
@@ -80,6 +81,7 @@ internal class DiagnosticStorage(private val directory: Path) {
 
     companion object {
         const val MAX_BYTES = 64L * 1_048_576
+        private val OWN_FILE_PATTERN = Regex("island-[A-Za-z0-9.-]+\\.(jsonl|stderr)(\\.lease)?")
         fun defaultDirectory(): Path {
             val windows = System.getProperty("os.name").startsWith("Windows")
             val root = if (windows) System.getenv("LOCALAPPDATA")?.let(Path::of)

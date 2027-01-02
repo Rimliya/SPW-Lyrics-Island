@@ -1,12 +1,9 @@
 package io.github.solitaire.spwlyrics.integration.timingui
 
+import io.github.solitaire.spwlyrics.integration.workspace.motionMillis
+import io.github.solitaire.spwlyrics.integration.workspace.LyricsDisclosure
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -42,10 +39,10 @@ internal fun TimingWordGrid(controller: LyricsTimingController, playing: Playing
             itemsIndexed(state.lines, key = { _, line -> line.id }) { row, line ->
                 val selected = state.cursor?.lineId == line.id
                 val active = playing.cursors.any { it.lineId == line.id }
-                val selection by animateFloatAsState(if (selected) .13f else 0f, tween(if (selected) 24 else 100), label = "selected line")
-                val activity by animateFloatAsState(if (active) .035f else 0f, tween(if (active) 20 else 90), label = "playing line")
+                val selection by animateFloatAsState(if (selected) .13f else 0f, tween(motionMillis(if (selected) 24 else 100)), label = "selected line")
+                val activity by animateFloatAsState(if (active) .035f else 0f, tween(motionMillis(if (active) 20 else 90)), label = "playing line")
                 val fill = SaltTheme.colors.highlight.copy(alpha = maxOf(selection, activity))
-                RoundedColumn(Modifier.animateItem().animateContentSize(tween(180)), paddingValues = PaddingValues(0.dp)) {
+                RoundedColumn(Modifier.animateItem().animateContentSize(tween(motionMillis(180))), paddingValues = PaddingValues(0.dp)) {
                     Row(Modifier.fillMaxWidth().background(fill).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text((row + 1).toString(), Modifier.width(40.dp).padding(start = 12.dp),
                             style = SaltTheme.textStyles.sub, color = SaltTheme.colors.subText)
@@ -53,7 +50,7 @@ internal fun TimingWordGrid(controller: LyricsTimingController, playing: Playing
                         Column(Modifier.width(108.dp).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             TimingTimeLabel(line.start, start = true)
-                            AnimatedVisibility(line.id in state.skipped, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                            LyricsDisclosure(line.id in state.skipped) {
                                 Text("已跳过", style = SaltTheme.textStyles.sub, color = SaltTheme.colors.subText)
                             }
                             TimingTimeLabel(line.end, start = false)

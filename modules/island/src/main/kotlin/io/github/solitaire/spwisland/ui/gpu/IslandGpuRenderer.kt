@@ -35,6 +35,10 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
     private var layer: SkiaLayer? = null
     private var input: IslandGpuInput? = null
     private var nativeInput: WindowsGpuInput? = null
+    private class InputRegion(val x: Int, val y: Int, val width: Int, val height: Int,
+                              val mask: IslandHoverGeometry.MaskKey,
+                              val scaleX: Double, val scaleY: Double)
+    private var region: InputRegion? = null
     private var inputSuppressed = false
     private val blur = WindowsGaussianBlur(owner)
     private var backdrop: WindowsDesktopBackdrop? = null
@@ -147,10 +151,18 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                 val settings = surface.island.settings
                 val scale = owner.graphicsConfiguration.defaultTransform
                 input?.setInteractive(!inputSuppressed && surface.hoverPose.fullyShown)
-                nativeInput?.update(listOf(surface.island.bounds, surface.island.frame(surface.hoverPose).maskKey,
-                    scale.scaleX, scale.scaleY),
-                    inputSuppressed || settings.clickThrough || settings.autoHideOnHover ||
+                val island = surface.island
+                val frame = island.frame(surface.hoverPose)
+                nativeInput?.let { inputWindow ->
+                    val old = region
+                    val key = if (old != null && old.x == island.x && old.y == island.y &&
+                        old.width == island.width && old.height == island.height && old.mask == frame.maskKey &&
+                        old.scaleX == scale.scaleX && old.scaleY == scale.scaleY) old
+                    else InputRegion(island.x, island.y, island.width, island.height, frame.maskKey,
+                        scale.scaleX, scale.scaleY).also { region = it }
+                    inputWindow.update(key, inputSuppressed || settings.clickThrough || settings.autoHideOnHover ||
                         !surface.hoverPose.fullyShown, surface::inputRegion)
+                }
                 val style = settings.desktopBackdrop.takeIf { Platform.isWindows() && !surface.hoverPose.fullyHidden && owner.isVisible }
                 if (style != IslandBackgroundStyle.GAUSSIAN_BLUR) blur.close()
                 // Only the refractive lens needs to read desktop pixels.
@@ -167,7 +179,7 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                     }.also { backdrop = it }
                     // Capture the visible animated contour, not the much larger reserved backing canvas.
                     // 32 physical pixel tiles keep small layout changes from constantly resizing readback buffers.
-                    val bounds = surface.island.frame(surface.hoverPose).shape.bounds2D
+                    val bounds = frame.shape.bounds2D
                     val padding = IslandGlassShaders.CAPTURE_PADDING
                     val left = (kotlin.math.floor((surface.island.x + bounds.minX - padding) * scale.scaleX / 32) * 32).toInt()
                     val top = (kotlin.math.floor((surface.island.y + bounds.minY - padding) * scale.scaleY / 32) * 32).toInt()
@@ -177,7 +189,6 @@ internal class IslandGpuRenderer(private val owner: Window, private val surface:
                 } else {
                     backdrop?.close(); backdrop = null
                     if (style == IslandBackgroundStyle.GAUSSIAN_BLUR) {
-                        val frame = surface.island.frame(surface.hoverPose)
                         blur.update(frame.shape, surface.island.x, surface.island.y,
                             scale.scaleX.toFloat(), scale.scaleY.toFloat(), frame.opacity.toFloat())
                     }

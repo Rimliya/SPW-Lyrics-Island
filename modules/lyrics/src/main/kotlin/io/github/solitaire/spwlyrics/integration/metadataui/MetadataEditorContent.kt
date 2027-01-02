@@ -22,14 +22,14 @@ internal fun MetadataEditorContent(controller: MetadataEditorController, timing:
     val focused = view == MetadataLyricsView.TIMING
     var page by rememberSaveable { mutableStateOf(0) }
     var metadataExpanded by rememberSaveable { mutableStateOf(true) }
-    val gap by animateDpAsState(if (focused) 4.dp else 16.dp, tween(220), label = "editor density")
-    val paneGap by animateDpAsState(if (focused) 0.dp else 12.dp, tween(220), label = "editor pane gap")
+    val gap by animateDpAsState(if (focused) 4.dp else 16.dp, tween(motionMillis(220)), label = "editor density")
+    val paneGap by animateDpAsState(if (focused) 0.dp else 12.dp, tween(motionMillis(220)), label = "editor pane gap")
     Column(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && it.isCtrlPressed && it.key == Key.S) { controller.save(); true }
         else if (it.type == KeyEventType.KeyDown && it.key == Key.F5) { controller.reload(); true }
         else false
     }, verticalArrangement = Arrangement.spacedBy(gap)) {
-        AnimatedVisibility(!focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        LyricsDisclosure(!focused) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DesktopButton("打开歌曲", controller::openFile, enabled = !state.busy, glyph = DesktopGlyph.Library)
@@ -49,21 +49,21 @@ internal fun MetadataEditorContent(controller: MetadataEditorController, timing:
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 1000.dp
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(paneGap)) {
-                AnimatedVisibility(!wide && !focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                LyricsDisclosure(!wide && !focused) {
                     LyricsTabs(listOf("歌曲信息", "内嵌歌词"), page, { page = it })
                 }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    AnimatedVisibility(wide && !focused, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                    LyricsLeadingPane(wide && !focused) {
                         Row {
                             MetadataSidebar(controller, metadataExpanded, { metadataExpanded = it }, Modifier.fillMaxHeight())
                             Spacer(Modifier.width(24.dp))
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                        androidx.compose.animation.AnimatedVisibility(!wide && page == 0 && !focused, modifier = Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                        androidx.compose.animation.AnimatedVisibility(!wide && page == 0 && !focused, modifier = Modifier.fillMaxSize(), enter = fadeIn(tween(motionMillis(160))), exit = fadeOut(tween(motionMillis(110)))) {
                             MetadataFieldsPanel(controller, Modifier.fillMaxSize())
                         }
-                        androidx.compose.animation.AnimatedVisibility(wide || page == 1 || focused, modifier = Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                        androidx.compose.animation.AnimatedVisibility(wide || page == 1 || focused, modifier = Modifier.fillMaxSize(), enter = fadeIn(tween(motionMillis(160))), exit = fadeOut(tween(motionMillis(110)))) {
                             MetadataLyricsPanel(controller, timing, view, { page = 1; selectView(it) }, Modifier.fillMaxSize())
                         }
                     }

@@ -48,10 +48,27 @@ internal object SystemUiFont {
         return face
     }
 
-    fun derive(style: Int, size: Float): Font = bundledPingFangFace.deriveFont(style, size)
+    private data class FontKey(val family: String, val weight: Int, val size: Float)
+    private val derived = object : LinkedHashMap<FontKey, Font>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<FontKey, Font>) = size > 128
+    }
+
+    private inline fun cached(key: FontKey, create: () -> Font): Font {
+        synchronized(derived) { derived[key]?.let { return it } }
+        val face = create()
+        return synchronized(derived) { derived.getOrPut(key) { face } }
+    }
+
+    fun derive(style: Int, size: Float): Font = cached(FontKey("ui", style, size)) {
+        bundledPingFangFace.deriveFont(style, size)
+    }
 
     fun lyric(family: String, weight: LyricFontWeight, size: Float): Font {
-        if (family == DEFAULT_LYRIC_FONT_FAMILY) return bundledPingFang(weight, size)
+        if (family == DEFAULT_LYRIC_FONT_FAMILY) return lyricFallback(weight, size)
+        return cached(FontKey("lyric:$family", weight.value, size)) { resolveLyric(family, weight, size) }
+    }
+
+    private fun resolveLyric(family: String, weight: LyricFontWeight, size: Float): Font {
         val requested = normalizeName(family)
         if (requested.isEmpty()) return lyricFallback(weight, size)
         if (Platform.isWindows()) {
@@ -201,18 +218,19 @@ internal object SystemUiFont {
             TextAttribute.SIZE to size))
 
     fun lyricFallback(weight: LyricFontWeight, size: Float): Font =
-        bundledPingFang(weight, size)
+        cached(FontKey("bundled", weight.value, size)) { bundledPingFang(weight, size) }
+
+    private val anchors = listOf(
+        100 to TextAttribute.WEIGHT_EXTRA_LIGHT,
+        300 to TextAttribute.WEIGHT_LIGHT,
+        350 to TextAttribute.WEIGHT_DEMILIGHT,
+        400 to TextAttribute.WEIGHT_REGULAR,
+        500 to TextAttribute.WEIGHT_MEDIUM,
+        700 to TextAttribute.WEIGHT_BOLD,
+        900 to TextAttribute.WEIGHT_HEAVY
+    )
 
     private fun lyricAwtWeight(weight: LyricFontWeight): Float {
-        val anchors = listOf(
-            100 to TextAttribute.WEIGHT_EXTRA_LIGHT,
-            300 to TextAttribute.WEIGHT_LIGHT,
-            350 to TextAttribute.WEIGHT_DEMILIGHT,
-            400 to TextAttribute.WEIGHT_REGULAR,
-            500 to TextAttribute.WEIGHT_MEDIUM,
-            700 to TextAttribute.WEIGHT_BOLD,
-            900 to TextAttribute.WEIGHT_HEAVY
-        )
         val upper = anchors.indexOfFirst { it.first >= weight.value }.coerceAtLeast(0)
         val high = anchors[upper]
         val low = anchors[(upper - 1).coerceAtLeast(0)]
@@ -223,7 +241,9 @@ internal object SystemUiFont {
 
     fun glyphFallback(reference: Font): Font {
         val style = if (reference.inferredWeight >= 600) Font.BOLD else Font.PLAIN
-        return Font(Font.SANS_SERIF, style, reference.size.coerceAtLeast(1)).deriveFont(reference.size2D)
+        return cached(FontKey("glyph", style, reference.size2D)) {
+            Font(Font.SANS_SERIF, style, reference.size.coerceAtLeast(1)).deriveFont(reference.size2D)
+        }
     }
 
     /** Logical fonts omit some installed script fonts; keep each grapheme in a single physical face. */

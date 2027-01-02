@@ -31,29 +31,36 @@ class IslandLyricsLayout private constructor(snapshot: PlaybackSnapshot, private
         }
     }
 
-    fun size(maxWidth: Int): Dimension {
-        val motionPad = blocks.maxOf { block ->
-            if (settings.karaoke && block.timedWords.isNotEmpty()) settings.fontSize * .32f else 0f
-        }
+    private val naturalWidth = run {
+        val motionPad = if (settings.karaoke && blocks.any { it.timedWords.isNotEmpty() })
+            settings.fontSize * .32f else 0f
         val needed = ceil(blocks.maxOf { maxOf(it.shapedMain.width + motionPad, it.shapedSub?.width ?: 0f) } +
             contentLayout.textInset * 2).toInt()
-        val height = when (settings.heightMode) {
-            IslandHeightMode.FIXED -> settings.fixedHeight
-            IslandHeightMode.AUTO -> preferredHeight
-        }
-        val frameInset = ceil(IslandGeometry.frameInset(
-            height.toDouble(), settings.shape, settings.cornerRoundness
-        )).toInt()
+        maxOf(needed, IslandContentLayout.MINIMUM_WIDTH)
+    }
+    private val height = if (settings.heightMode == IslandHeightMode.FIXED) settings.fixedHeight else preferredHeight
+    private val frameInset = ceil(IslandGeometry.frameInset(
+        height.toDouble(), settings.shape, settings.cornerRoundness
+    )).toInt()
+
+    fun size(maxWidth: Int): Dimension {
         val limit = (maxWidth - frameInset * 2).coerceAtLeast(1)
-        val natural = maxOf(needed, IslandContentLayout.MINIMUM_WIDTH)
-        val safeWidth = (if (settings.fixedWidth) limit else natural).coerceAtMost(limit)
+        val safeWidth = if (settings.fixedWidth) limit else naturalWidth.coerceAtMost(limit)
         return Dimension((safeWidth + frameInset * 2).coerceAtMost(maxWidth.coerceAtLeast(1)), height)
     }
 
     class Cache {
         private val activeLyrics = ActiveLyrics()
         private data class Key(val lines: List<LyricLine>, val title: String?, val wordTiming: Boolean,
-                               val settings: IslandSettings)
+                               val settings: IslandSettings) {
+            // Equality still compares every line when keys collide.
+            override fun hashCode(): Int {
+                var hash = 31 * lines.firstOrNull()?.startMs.hashCode() + lines.size
+                hash = 31 * hash + title.hashCode()
+                hash = 31 * hash + wordTiming.hashCode()
+                return 31 * hash + settings.hashCode()
+            }
+        }
         private class LayoutEntry(val key: Key, val layout: IslandLyricsLayout)
         @Volatile private var recent: LayoutEntry? = null
         private val cache = object : LinkedHashMap<Key, LayoutEntry>(16, .75f, true) {

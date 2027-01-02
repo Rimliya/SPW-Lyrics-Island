@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.solitaire.spwisland.ui.gpu
 
-import io.github.solitaire.spwisland.core.*
+import io.github.solitaire.spwisland.core.performance
 import io.github.solitaire.spwisland.ui.*
 import org.jetbrains.skia.*
 import io.github.solitaire.spwisland.platform.WindowsDesktopBackdrop
@@ -20,17 +20,19 @@ internal class IslandGpuScene(spout: Boolean = false) : AutoCloseable {
     fun paint(canvas: Canvas, frame: IslandGpuFrame, hover: IslandHoverGeometry.Frame,
               backdrop: WindowsDesktopBackdrop.Sample? = null, context: DirectContext? = null) {
         if (frame.width <= 0 || frame.height <= 0) return
-        val bounds = hover.shape.bounds2D
-        resources.layer(canvas, Rect.makeLTRB(bounds.minX.toFloat() - 1, bounds.minY.toFloat() - 1,
-            bounds.maxX.toFloat() + 1, bounds.maxY.toFloat() + 1), hover.opacity.toFloat()) {
+        resources.layer(canvas, hover.opacity.toFloat(), bounds = {
+            val bounds = hover.shape.bounds2D
+            Rect.makeLTRB(bounds.minX.toFloat() - 1, bounds.minY.toFloat() - 1,
+                bounds.maxX.toFloat() + 1, bounds.maxY.toFloat() + 1)
+        }) {
             canvas.clipPath(resources.path(hover.shape), ClipMode.INTERSECT, true)
             val palette = IslandPalette.from(frame.settings, frame.snapshot.metadata.coverRgb,
                 frame.snapshot.metadata.cover)
             val liquid = background.draw(canvas, frame, hover, palette, backdrop, context)
-            lyrics.adaptiveContrast.begin(if (liquid) background.materialShader else null,
-                canvas.localToDeviceAsMatrix33, context)
-            resources.layer(canvas, Rect.makeXYWH(0f, hover.contentOffsetY.toFloat(), frame.width.toFloat(), frame.height.toFloat()),
-                hover.contentOpacity.toFloat()) {
+            lyrics.adaptiveContrast.begin(if (liquid) background.materialShader else null, canvas, context)
+            resources.layer(canvas, hover.contentOpacity.toFloat(), bounds = {
+                Rect.makeXYWH(0f, hover.contentOffsetY.toFloat(), frame.width.toFloat(), frame.height.toFloat())
+            }) {
                 canvas.translate(0f, hover.contentOffsetY.toFloat())
                 canvas.clipRect(Rect.makeWH(frame.width.toFloat(), frame.height.toFloat()), ClipMode.INTERSECT, true)
                 content(canvas, frame, palette, hover)

@@ -24,15 +24,15 @@ void rgba(jint argb, float* out) {
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_github_solitaire_spwisland_ui_gpu_NativeDraw_createBrushes(JNIEnv* env, jobject) {
     using namespace skiko;
-    const auto paint = env->FindClass("org/jetbrains/skia/PaintKt");
-    if (!paint) return 0;
-    const auto managed = env->FindClass("org/jetbrains/skia/impl/Managed");
-    if (!managed) return 0;
+    const auto paint = skiko::localClass(env, api.paintClass);
+    const auto managed = skiko::localClass(env, api.managedClass);
+    if (!paint || !managed) return 0;
     const auto colors = env->NewFloatArray(8);
     if (!colors) return 0;
     auto* brushes = new (std::nothrow) Brushes{};
     if (!brushes) return 0;
     brushes->colors = static_cast<jfloatArray>(env->NewGlobalRef(colors));
+    env->DeleteLocalRef(colors);
     if (!brushes->colors) { delete brushes; return 0; }
     brushes->solid = api.makePaint(env, paint);
     brushes->glow = api.makePaint(env, paint);
@@ -53,16 +53,21 @@ Java_io_github_solitaire_spwisland_ui_gpu_NativeDraw_createBrushes(JNIEnv* env, 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_solitaire_spwisland_ui_gpu_NativeDraw_destroyBrushes(JNIEnv* env, jobject, jlong handle) {
     if (!handle) return;
-    const auto managed = env->FindClass("org/jetbrains/skia/impl/Managed");
-    if (managed) dispose(env, managed, reinterpret_cast<skiko::Brushes*>(handle));
+    if (auto managed = skiko::localClass(env, skiko::api.managedClass))
+        dispose(env, managed, reinterpret_cast<skiko::Brushes*>(handle));
 }
 
 jlong skiko::Brushes::gradient(JNIEnv* env, jclass paint, float left, float right,
                                jint first, jint last, float opacity) const {
-    const auto type = env->FindClass("org/jetbrains/skia/ShaderKt");
-    if (!type) return 0;
-    const auto managed = env->FindClass("org/jetbrains/skia/impl/Managed");
-    if (!managed) return 0;
+    // There may be many gradients in a single native draw call.
+    if (env->PushLocalFrame(2) < 0) return 0;
+    struct Frame {
+        JNIEnv* env;
+        ~Frame() { env->PopLocalFrame(nullptr); }
+    } frame{env};
+    const auto type = skiko::localClass(env, api.shaderClass);
+    const auto managed = skiko::localClass(env, api.managedClass);
+    if (!type || !managed) return 0;
     float values[8];
     rgba(first, values);
     rgba(last, values + 4);
@@ -75,7 +80,5 @@ jlong skiko::Brushes::gradient(JNIEnv* env, jclass paint, float left, float righ
     // Paint retains the shader until the next assignment or scene close.
     api.release(env, managed, api.shaderFinalizer, shader);
     api.color(env, paint, highlight, 0, 0, 0, opacity, 0);
-    env->DeleteLocalRef(type);
-    env->DeleteLocalRef(managed);
     return highlight;
 }

@@ -10,7 +10,7 @@ namespace {
 enum Status : jlong { idle, buffering, ready, ended };
 enum Event { track, position, seek, playing, status, rate, sample };
 
-// Stored by value in a JVM-owned LongArray. The first four slots are also
+// Stored by value in a JVM-owned LongArray. The first five slots are also
 // read by PlaybackClock on the JVM. PlaybackTimeline serializes every call.
 struct Clock {
     jlong base = 0;

@@ -389,14 +389,13 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         val restArea = if (margin > 0) IslandBassMotion.workArea(screen, settings.notch, margin) else screen
         val main = IslandPlacement.bounds(restArea, position.first,
             currentWidth, currentHeight, placementAnchor)
-        // update() only consumes the screen-space contour while hover suppression can activate.
-        val hoverRegion = if (autoHide && mouse != null) java.awt.geom.AffineTransform.getTranslateInstance(
-            main.x.toDouble(), main.y.toDouble()
-        ).createTransformedShape(IslandGeometry.silhouette(main.width, main.height, settings.shape,
-            settings.cornerRoundness, settings.squircle)) else main
         surface.hoverPose = hoverVisibility.update(
-            autoHide, mouse, hoverRegion, dt,
-            !performance.animateLayout, settings.notch, show = showContent)
+            autoHide, mouse, dt, !performance.animateLayout, settings.notch, show = showContent
+        ) {
+            java.awt.geom.AffineTransform.getTranslateInstance(main.x.toDouble(), main.y.toDouble())
+                .createTransformedShape(IslandGeometry.silhouette(main.width, main.height, settings.shape,
+                    settings.cornerRoundness, settings.squircle))
+        }
         val controls = ControlIsland.place(screen, main, placementAnchor.vertical, settings.maxWidth,
             expansion * surface.hoverPose.reveal.coerceIn(0.0, 1.0), queueReveal)
         panel.controlIsland = controls
@@ -413,9 +412,9 @@ class IslandWindow(private val timeline: PlaybackSource, private val store: Sett
         }
         surface.renderCapacity.setSize(canvasCapacity.width, canvasCapacity.height)
         val resized = window.width != bounds.width || window.height != bounds.height
-        if (window.bounds != bounds) window.bounds = bounds
+        if (resized || window.x != bounds.x || window.y != bounds.y) window.bounds = bounds
         if (resized) window.validate()
-        surface.setSize(bounds.width, bounds.height)
+        if (surface.width != bounds.width || surface.height != bounds.height) surface.setSize(bounds.width, bounds.height)
         val pulse = if (vibrate && snap.playing && showContent && surface.hoverPose.fullyShown &&
             !panel.expanded && controls == null && press == null && !dragging) {
             val impact = levels.getOrElse(SpectrumSource.IMPACT) { 0f }

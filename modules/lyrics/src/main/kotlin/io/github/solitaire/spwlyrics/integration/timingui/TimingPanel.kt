@@ -1,6 +1,6 @@
 package io.github.solitaire.spwlyrics.integration.timingui
 
-import androidx.compose.animation.*
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,7 +39,7 @@ internal fun TimingPanel(controller: LyricsTimingController) {
                 controller.calibration.stop(); tool = TimingToolView.LYRICS; true
             } else false
         }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(tool == TimingToolView.LYRICS) {
                 RoundedColumn(paddingValues = PaddingValues(0.dp)) {
                     TimingTransport(controller)
                     ItemDivider()
@@ -49,7 +49,7 @@ internal fun TimingPanel(controller: LyricsTimingController) {
                 }
             }
             val selected = state.cursor?.let { cursor -> state.lines.firstOrNull { it.id == cursor.lineId }?.words?.getOrNull(cursor.word) }
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(tool == TimingToolView.LYRICS) {
                 LyricsLayoutTransition(selected?.text to (state.cursor?.lineId to state.error), Modifier.fillMaxWidth()) { (word, _) ->
                     LyricsStatus(if (state.error) state.message else word?.let { "所选词：$it　　选中为主高亮，播放为次高亮（支持重叠）" }
                         ?: "点击歌词选择打轴位置", state.error)
@@ -64,13 +64,13 @@ internal fun TimingPanel(controller: LyricsTimingController) {
                         TimingWordGrid(controller, playing, follow, { focus.requestFocus() }, Modifier.weight(1f).fillMaxWidth()
                             .focusRequester(focus).onFocusChanged { keyboardActive = it.hasFocus; if (!it.hasFocus) keyboard.clear() }
                             .onPreviewKeyEvent(keyboard::event).focusable(), list)
-                        AnimatedVisibility(spectrum, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                        LyricsDisclosure(spectrum, anchor = Alignment.Bottom) {
                             TimingSpectrumPanel(controller, follow, playing, { focus.requestFocus() }, Modifier.fillMaxWidth().height(240.dp))
                         }
                     }
                 }
             }
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(tool == TimingToolView.LYRICS, anchor = Alignment.Bottom) {
                 LyricsStatus(if (state.error) state.message else if (!state.available) state.message
                     else "F 词首　G 连续轴　H 词尾　|　空格播放 / 暂停　|　其余操作与快捷键见打轴设置", state.error)
             }

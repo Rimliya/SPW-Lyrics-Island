@@ -51,7 +51,7 @@ object MatchEngine {
 
     fun score(query: TrackQuery, candidate: LyricsCandidate): CandidateScore {
         val title = TextNormalizer.similarity(query.title, candidate.title)
-        val artist = artistSimilarity(query, candidate)
+        val (artist, artistConflict) = artistSimilarity(query, candidate)
         val album = if (query.album.isBlank() || candidate.album.isBlank()) {
             null
         } else {
@@ -72,9 +72,6 @@ object MatchEngine {
         val remoteVersions = TextNormalizer.versionTokens(candidate.title) + TextNormalizer.versionTokens(candidate.album)
         val conflict = localVersions != remoteVersions && (localVersions.isNotEmpty() || remoteVersions.isNotEmpty())
 
-        val artistConflict = query.artists.size >= 2 && candidate.artists.size >= 2 && query.artists.any { local ->
-            candidate.artists.none { remote -> TextNormalizer.similarity(local, remote) >= MIN_ARTIST }
-        }
         val sameRecording = candidate.source == LyricsSource.AMLL && query.externalIds.any { (platform, id) ->
             id.isNotBlank() && candidate.externalIds.any { (key, remote) -> key.equals(platform, true) && remote == id }
         }
@@ -123,23 +120,46 @@ object MatchEngine {
         .firstOrNull { it.key.equals("isrc", true) }?.value?.filter(Char::isLetterOrDigit)
         ?.takeIf(String::isNotBlank)?.uppercase()
 
-    private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): Double? {
-        val localArtists = (query.artists + query.albumArtists)
-            .distinctBy(TextNormalizer::compact)
-        if (localArtists.isEmpty() || candidate.artists.isEmpty()) return null
+    private class ArtistName(value: String) {
+        val text = TextNormalizer.prepare(value)
+        val blank = value.isBlank()
 
-        val localCoverage = localArtists.map { local ->
-            candidate.artists.maxOf { remote -> TextNormalizer.similarity(local, remote) }
-        }.average()
-        val remoteCoverage = candidate.artists.map { remote ->
-            localArtists.maxOf { local -> TextNormalizer.similarity(local, remote) }
-        }.average()
-        val strongestPair = localArtists.maxOf { local ->
-            candidate.artists.maxOf { remote -> TextNormalizer.similarity(local, remote) }
+        fun similarity(other: ArtistName): Double =
+            if (blank != other.blank) 0.0 else TextNormalizer.similarity(text, other.text)
+    }
+
+    private data class ArtistMatch(val score: Double?, val conflict: Boolean)
+
+    private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): ArtistMatch {
+        val credits = query.artists + query.albumArtists
+        if (credits.isEmpty() || candidate.artists.isEmpty()) return ArtistMatch(null, false)
+        val remoteArtists = candidate.artists.map(::ArtistName)
+        val remoteBest = DoubleArray(remoteArtists.size)
+        val checkConflict = query.artists.size >= 2 && remoteArtists.size >= 2
+        val seen = HashSet<String>()
+        var localSum = 0.0
+        var conflict = false
+        for ((index, credit) in credits.withIndex()) {
+            val local = ArtistName(credit)
+            // Score each compact name once. The conflict gate checks all track credits,
+            // including a blank credit that normalizes like punctuation, but no album credits.
+            val include = seen.add(local.text.compact)
+            val checkCredit = checkConflict && index < query.artists.size && !conflict
+            if (!include && !checkCredit) continue
+            var localBest = 0.0
+            for ((i, remote) in remoteArtists.withIndex()) {
+                val score = local.similarity(remote)
+                localBest = maxOf(localBest, score)
+                if (include) remoteBest[i] = maxOf(remoteBest[i], score)
+            }
+            if (include) localSum += localBest
+            if (checkCredit && localBest < MIN_ARTIST) conflict = true
         }
+        val localCoverage = localSum / seen.size
+        val remoteCoverage = remoteBest.average()
         val balancedCoverage = minOf(localCoverage, remoteCoverage) * 0.35 +
             maxOf(localCoverage, remoteCoverage) * 0.65
-        return maxOf(strongestPair * 0.85, balancedCoverage).coerceIn(0.0, 1.0)
+        return ArtistMatch(maxOf(remoteBest.max() * 0.85, balancedCoverage).coerceIn(0.0, 1.0), conflict)
     }
 
     private fun sameMetadata(left: LyricsCandidate, right: LyricsCandidate): Boolean {

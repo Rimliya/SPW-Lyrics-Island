@@ -2,7 +2,7 @@ package io.github.solitaire.spwlyrics.integration.batchui
 
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import io.github.solitaire.spwlyrics.integration.workspace.progressMotion
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -16,7 +16,7 @@ import io.github.solitaire.spwlyrics.integration.workspace.LyricsTransition
 
 @Composable
 internal fun BatchProgressPanel(state: BatchProcessingState, summary: BatchProgressSummary, modifier: Modifier) {
-    val progress by animateFloatAsState(summary.progress.coerceIn(0f, 1f), tween(300), label = "batch progress")
+    val progress by animateFloatAsState(summary.progress.coerceIn(0f, 1f), progressMotion(), label = "batch progress")
     LyricsSection(modifier) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -24,7 +24,7 @@ internal fun BatchProgressPanel(state: BatchProcessingState, summary: BatchProgr
                 Text("${summary.processed} / ${summary.selected} 首", color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
             }
             Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SaltTheme.colors.stroke)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(SaltTheme.colors.highlight))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(SaltTheme.colors.highlight))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("新缓存 ${summary.completed}", color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)

@@ -102,10 +102,9 @@ Java_io_github_solitaire_spwisland_ui_gpu_NativeDraw_glyphs(
     const auto* bounds = static_cast<const double*>(env->GetDirectBufferAddress(layout));
     const auto* posesData = poses ? static_cast<const double*>(env->GetDirectBufferAddress(poses)) : nullptr;
     if (!words || !bounds || (!source && !posesData)) return fail(env, "Expected direct lyric buffers");
-    auto canvasType = env->FindClass("org/jetbrains/skia/CanvasKt");
-    if (!canvasType) return;
-    auto paintType = env->FindClass("org/jetbrains/skia/PaintKt");
-    if (!paintType) return;
+    const auto canvasType = skiko::localClass(env, api.canvasClass);
+    const auto paintType = skiko::localClass(env, api.paintClass);
+    if (!canvasType || !paintType) return fail(env, "Unbound Skiko classes");
     if (!handle) return fail(env, "Closed lyric brushes");
     const auto* brushes = reinterpret_cast<const Brushes*>(handle);
     Scene scene{env, canvasType, paintType, api.ptr(env, canvas), brushes->solid,
